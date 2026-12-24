@@ -26,6 +26,8 @@ The result is a single executable that needs nothing installed. Press F1 in the 
 - **Tools (32)**: move, marquees, lassos, magic wand, quick selection, crop, eyedropper, spot healing,
   healing, clone, brush, pencil, eraser, bucket, gradient, smudge, blur, sharpen, dodge, burn, sponge,
   pen, text, five shapes, hand, zoom
+- **Animation**: a frame timeline with playback, in-between frames, faint neighboring frames, and a time for each frame;
+  opens animated GIF, PNG and WebP, and exports animated GIF and PNG
 - **Free transform**: scale, rotate, flip and perspective distort
 - **Filters (33)**: blur, sharpen, noise, distort, pixelate, stylize, light and render, with live preview
 - **Files**: `.hexa` projects, layered PSD, PNG, JPEG, WebP, BMP, TIFF, GIF, TGA; opens ICO
@@ -42,10 +44,18 @@ HexaPhoto picks the fastest card by itself; View > Graphics shows the choice and
 - `cargo test --release --test gpu speed -- --ignored --nocapture` compares speeds. Set `HEXAPHOTO_API` to `vulkan`,
   `dx12` or `metal`, and `HEXAPHOTO_GPU` to part of a card's name, to choose what it measures.
 
+## Animation
+- Frames remember which layers show, their opacity and where they were moved. Pixels, text and effects belong to the layer, so
+  painting on a layer changes every frame that shows it. "+ Drawing" adds a frame with its own empty layer.
+- New layers and adjustment layers show in all frames. "Show layer in all frames" copies one frame's settings to the rest.
+- Up to 500 frames. GIF has 256 colors per frame and no soft edges; animated PNG keeps both. PSD keeps only the current frame.
+- View > Interface animations turns moving menus, panels and zooming off. By default it follows the system's reduced-motion
+  setting on Windows, Android and the web.
+
 ## Known limits
 
 - 8 bits per channel, RGB. 16-bit files are converted to 8-bit when opened.
-- No color management (ICC profiles are ignored), CMYK, smart objects, actions, RAW or animation.
+- No color management (ICC profiles are ignored), CMYK, smart objects, actions, RAW or video.
 - PSD import reads text and shapes as pixels, and skips adjustment layers and effects.
   PSD export turns text, shapes and effects into pixels and leaves adjustment layers out of the
   layer list (the merged preview includes them). HexaPhoto tells you when this happens.

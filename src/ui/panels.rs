@@ -39,14 +39,24 @@ impl App {
                 ui.menu_button("Mask", |ui| self.items(ui, &[Some(MaskAdd), Some(SelMask), Some(MaskInvert), Some(MaskApply), Some(MaskDel)]));
                 self.items(ui, &[None, Some(LayerGroup), Some(LayerUngroup), Some(LayerClip), Some(LayerUp), Some(LayerDown), None, Some(LayerFlipH), Some(LayerFlipV), Some(LayerRaster), None, Some(LayerMerge), Some(LayerStamp), Some(LayerFlatten)]);
             });
+            ui.menu_button("Animation", |ui| {
+                self.items(ui, &[Some(Play), Some(FramePrev), Some(FrameNext), None, Some(FrameAdd), Some(FrameDraw), Some(FrameTween), Some(FrameDel), None, Some(FrameLeft), Some(FrameRight), Some(FrameReverse), None, Some(FramesFromLayers), Some(LayerAllFrames), Some(FrameFlatten), Some(AnimDel), None]);
+                for (c, on) in [(Timeline, self.timeline), (Onion, self.prefs.onion)] { self.check(ui, c, on) }
+            });
             ui.menu_button("Select", |ui| self.items(ui, &[Some(SelAll), Some(SelNone), Some(SelInv), None, Some(SelLayer), Some(SelRange), None, Some(SelFeather), Some(SelGrow), Some(SelShrink), Some(SelBorder), Some(SelSmooth), None, Some(SelMask)]));
             ui.menu_button("Filter", |ui| {
                 self.items(ui, &[Some(LastFilter), None]);
                 ui.add_enabled_ui(has, |ui| for (cat, fs) in Filter::MENU { ui.menu_button(*cat, |ui| for f in *fs { if ui.button(f.name()).clicked() { ui.close(); self.open_filter(LiveKind::filter(*f)) } }); });
             });
-            ui.menu_button("View", |ui| { self.items(ui, &[Some(ZoomIn), Some(ZoomOut), Some(Fit), Some(Actual), None, Some(Grid), Some(Panels)]); if !crate::platform::WEB { self.items(ui, &[None, Some(Graphics)]) } });
+            ui.menu_button("View", |ui| { self.items(ui, &[Some(ZoomIn), Some(ZoomOut), Some(Fit), Some(Actual), None, Some(Grid), Some(Panels)]); let on = self.motion(); self.check(ui, Motion, on); if !crate::platform::WEB { self.items(ui, &[None, Some(Graphics)]) } });
             ui.menu_button("Help", |ui| self.items(ui, &[Some(Help)]));
         })));
+    }
+    /// A menu entry that can be on or off.
+    fn check(&mut self, ui: &mut Ui, c: Cmd, mut on: bool) { if ui.add_enabled(self.enabled(c), egui::Checkbox::new(&mut on, c.label())).clicked() { ui.close(); let ctx = ui.ctx().clone(); self.run(&ctx, c) } }
+    pub fn timeline_panel(&mut self, ui: &mut Ui) {
+        let mut open = self.timeline && !self.docs.is_empty();
+        egui::Panel::bottom("timeline").resizable(false).exact_size(124.0).show_collapsible(ui, &mut open, |ui| { ui.add_space(4.0); self.timeline(ui) });
     }
     fn fx_menu(&mut self, ui: &mut Ui) {
         for k in FxKind::ALL { if ui.button(k.name()).clicked() {
@@ -150,7 +160,7 @@ impl App {
         if ui.button("Cancel").clicked() { self.cancel_transform() }
     }
     pub fn toolbox(&mut self, ui: &mut Ui) {
-        egui::Panel::left("tools").exact_size(74.0).resizable(false).show(ui, |ui| egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::Panel::left("tools").exact_size(74.0).resizable(false).show_collapsible(ui, &mut self.panels.clone(), |ui| egui::ScrollArea::vertical().show(ui, |ui| {
             ui.add_space(4.0);
             egui::Grid::new("toolgrid").min_col_width(28.0).spacing([2.0, 1.0]).show(ui, |ui| for (i, t) in Tool::ALL.into_iter().enumerate() {
                 self.tool_button(ui, t, 28.0);
@@ -167,18 +177,22 @@ impl App {
             ui.spacing_mut().item_spacing.x = 4.0;
             let ctx = ui.ctx().clone();
             for c in [Cmd::Undo, Cmd::Redo] { if ui.add_enabled(self.enabled(c), egui::Button::new(c.label()).min_size(vec2(52.0, 38.0))).clicked() { self.run(&ctx, c) } }
-            for (s, n) in [(Sheet::Layers, "Layers"), (Sheet::Color, "Color"), (Sheet::Properties, "Properties"), (Sheet::History, "History")] {
+            for (s, n) in [(Sheet::Layers, "Layers"), (Sheet::Color, "Color"), (Sheet::Properties, "Properties"), (Sheet::History, "History"), (Sheet::Frames, "Frames")] {
                 let on = self.sheet == Some(s);
                 if ui.add_enabled(has || s == Sheet::Color, egui::Button::new(n).selected(on).min_size(vec2(56.0, 38.0))).clicked() { self.sheet = if on { None } else { Some(s) } }
             }
         })));
         let landscape = ui.available_height() < 420.0;
-        if let Some(s) = self.sheet.filter(|s| has || *s == Sheet::Color) {
+        let mut open = self.sheet.is_some_and(|s| has || s == Sheet::Color);
+        if let Some(s) = self.sheet { self.last_sheet = s }
+        if has || self.last_sheet == Sheet::Color {
+            let s = self.last_sheet;
             let body = |app: &mut App, ui: &mut Ui| match s {
                 Sheet::Layers => app.layers_panel(ui),
+                Sheet::Frames => { ui.add_space(4.0); app.timeline(ui) }
                 s => { egui::ScrollArea::vertical().id_salt("sheet").auto_shrink([false, false]).show(ui, |ui| match s { Sheet::Color => app.color_panel(ui), Sheet::Properties => app.properties(ui), _ => app.history(ui) }); }
             };
-            if landscape { egui::Panel::right("sheet").exact_size(340.0).show(ui, |ui| body(self, ui)); } else { let h = (ui.available_height() * 0.45).min(360.0); egui::Panel::bottom("sheet").exact_size(h).show(ui, |ui| body(self, ui)); }
+            if landscape { egui::Panel::right("sheet").exact_size(340.0).resizable(false).show_collapsible(ui, &mut open, |ui| body(self, ui)); } else { let h = if s == Sheet::Frames { 136.0 } else { (ui.available_height() * 0.45).min(360.0) }; egui::Panel::bottom("sheet").exact_size(h).resizable(false).show_collapsible(ui, &mut open, |ui| body(self, ui)); }
         }
         let strip = |app: &mut App, ui: &mut Ui| { for t in Tool::ALL { app.tool_button(ui, t, 42.0) } app.color_button(ui) };
         if landscape { egui::Panel::left("phone-tools").exact_size(58.0).show(ui, |ui| egui::ScrollArea::vertical().show(ui, |ui| ui.vertical(|ui| strip(self, ui)))); }
@@ -189,8 +203,10 @@ impl App {
         let on = self.tool == t;
         let (n, k) = t.info();
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, n));
-        if on { ui.painter().rect_filled(r, 3.0, theme::ACCENT); } else if resp.hovered() { ui.painter().rect_filled(r, 3.0, Color32::from_gray(74)); }
-        icons::draw(ui.painter(), Rect::from_center_size(r.center(), vec2(size, size) * 0.68), t, if on { Color32::from_rgb(28, 22, 10) } else { theme::TEXT });
+        let ctx = ui.ctx();
+        let (a, h) = (ctx.animate_bool(resp.id.with("on"), on), ctx.animate_bool(resp.id.with("hover"), resp.hovered()));
+        ui.painter().rect_filled(r, 3.0, theme::fade(theme::fade(Color32::TRANSPARENT, Color32::from_gray(74), h), theme::ACCENT, a));
+        icons::draw(ui.painter(), Rect::from_center_size(r.center(), vec2(size, size) * 0.68), t, theme::fade(theme::TEXT, Color32::from_rgb(28, 22, 10), a));
         if resp.on_hover_text(format!("{n} ({})", k.name())).clicked() { self.set_tool(t) }
     }
     fn color_button(&mut self, ui: &mut Ui) {
@@ -226,20 +242,29 @@ impl App {
                 if let Some(c) = self.cursor { let (x, y) = (c[0].floor() as i32, c[1].floor() as i32); ui.label(format!("{x}, {y}")); if let Some(p) = s.pixel(x, y) { ui.label(format!("#{:02x}{:02x}{:02x} {}%", p[0], p[1], p[2], p[3] as u32 * 100 / 255)); } ui.separator(); }
                 if s.edit_mask { ui.colored_label(theme::ACCENT, "Editing mask"); ui.separator(); }
             }
-            if self.time < self.status.1 { ui.label(self.status.0.as_str()); ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); }
+            if self.time < self.status.1 { let a = self.fading(ui.ctx()); ui.scope(|ui| { ui.set_opacity(a); ui.label(self.status.0.as_str()) }); }
         }));
+    }
+    /// Messages fade in and out.
+    fn fading(&self, ctx: &egui::Context) -> f32 {
+        let left = self.status.1 - self.time;
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64((left - 0.3).clamp(0.0, 1.0)));
+        if self.motion() { self.since(self.status.1 - 6.0, 0.2, ctx).min((left / 0.3) as f32) } else { 1.0 }
     }
     /// Phones have no status bar, so messages float over the bottom of the canvas. Touches pass through.
     pub fn toast(&self, ctx: &egui::Context, view: Rect) {
         if self.time >= self.status.1 || self.status.0.is_empty() { return }
-        egui::Area::new(egui::Id::unique("toast")).order(egui::Order::Foreground).interactable(false).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(view.center_bottom() - vec2(0.0, 12.0)).show(ctx, |ui| {
+        let a = self.fading(ctx);
+        egui::Area::new(egui::Id::unique("toast")).order(egui::Order::Foreground).interactable(false).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(view.center_bottom() - vec2(0.0, 12.0 * a)).show(ctx, |ui| {
+            ui.set_opacity(a);
             egui::Frame::popup(ui.style()).show(ui, |ui| { ui.set_max_width((view.width() - 48.0).clamp(120.0, 420.0)); ui.add(egui::Label::new(self.status.0.as_str()).selectable(false).wrap()) });
         });
-        ctx.request_repaint_after(std::time::Duration::from_secs(1));
     }
     pub fn welcome(&mut self, ui: &mut Ui) {
         ui.vertical_centered(|ui| {
-            ui.add_space(ui.available_height() * 0.28);
+            let t = self.since(self.shown.1, 0.35, ui.ctx());
+            ui.set_opacity(t);
+            ui.add_space(ui.available_height() * 0.28 + 14.0 * (1.0 - t));
             ui.label(RichText::new("HexaPhoto").size(38.0).color(theme::TEXT));
             ui.label(RichText::new(if crate::platform::ANDROID || self.compact { "Start with one of these" } else { "Drop an image here, or start with one of these" }).color(theme::DIM));
             ui.add_space(14.0);
@@ -251,7 +276,7 @@ impl App {
         });
     }
     pub fn side_panels(&mut self, ui: &mut Ui) {
-        egui::Panel::right("side").default_size(350.0).size_range(340.0..=480.0).show(ui, |ui| {
+        egui::Panel::right("side").default_size(350.0).size_range(340.0..=480.0).drag_to_open(false).show_collapsible(ui, &mut self.panels.clone(), |ui| {
             if self.docs.is_empty() { self.color_panel(ui); return }
             egui::Panel::bottom("layers").resizable(true).default_size(330.0).size_range(180.0..=700.0).show(ui, |ui| self.layers_panel(ui));
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -295,7 +320,7 @@ impl App {
     fn properties(&mut self, ui: &mut Ui) {
         let (hist, focus) = (self.hist.1, std::mem::take(&mut self.focus_text));
         if self.transform.is_some() { ui.label("Finish the transform to edit this layer."); return }
-        let mut name = None;
+        let (mut name, mut moved) = (None, (0, 0, 0));
         if let Some(l) = self.ds().and_then(|s| s.doc.active_mut()) {
             ui.push_id(l.id, |ui| {
                 match &mut l.kind {
@@ -321,7 +346,7 @@ impl App {
                     }
                     LayerKind::Adjust(a) => if widgets::adjustment(ui, a, &hist) { name = Some("Edit adjustment") },
                     LayerKind::Group { children, .. } => { ui.label(format!("Group with {} layers", children.len())); }
-                    LayerKind::Raster(_) => { ui.horizontal(|ui| { ui.label("Position"); for (n, v) in [("X ", &mut l.ox), ("Y ", &mut l.oy)] { if ui.add(egui::DragValue::new(v).prefix(n)).accessible_name("Position").changed() { name = Some("Move") } } }); }
+                    LayerKind::Raster(_) => { let from = (l.ox, l.oy); ui.horizontal(|ui| { ui.label("Position"); for (n, v) in [("X ", &mut l.ox), ("Y ", &mut l.oy)] { if ui.add(egui::DragValue::new(v).prefix(n)).accessible_name("Position").changed() { name = Some("Move") } } }); moved = (l.id, l.ox - from.0, l.oy - from.1); }
                 }
                 let mut del = None;
                 for (i, e) in l.fx.iter_mut().enumerate() {
@@ -337,6 +362,7 @@ impl App {
                 if let Some(i) = del { l.fx.remove(i); name = Some("Remove effect") }
             });
         }
+        if (moved.1, moved.2) != (0, 0) && let Some(s) = self.ds() { s.doc.moved(moved.0, moved.1, moved.2) }
         if let Some(n) = name { self.live(n) }
     }
 
@@ -373,8 +399,15 @@ impl App {
         let active = self.docs[self.cur].doc.active == l.id;
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, &l.name));
+        if !ui.is_rect_visible(r) && self.rename.as_ref().is_none_or(|n| n.0 != l.id) {
+            // Long animations have hundreds of layers; draw only what can be seen.
+            if let LayerKind::Group { children, open: true } = &l.kind { for c in children.iter().rev() { self.layer_row(ui, c, depth + 1) } }
+            return;
+        }
         let p = ui.painter().clone();
-        p.rect_filled(r, 2.0, if active { Color32::from_rgb(84, 68, 44) } else if resp.hovered() { Color32::from_gray(58) } else { Color32::from_gray(51) });
+        let ctx = ui.ctx().clone();
+        let lit = |k: &str, on: bool| ctx.animate_bool(egui::Id::unique((k, l.id)), on);
+        p.rect_filled(r, 2.0, theme::fade(theme::fade(Color32::from_gray(51), Color32::from_gray(58), lit("row-hover", resp.hovered())), Color32::from_rgb(84, 68, 44), lit("row-on", active)));
         // Eye toggle.
         let eye = Rect::from_min_size(r.min, vec2(24.0, 38.0));
         let er = ui.interact(eye, resp.id.with("eye"), Sense::click()).on_hover_text("Show or hide");
@@ -433,7 +466,7 @@ impl App {
             match place { Place::Into => { p.rect_stroke(r, 2.0, s, egui::StrokeKind::Inside); } Place::Above => { p.line_segment([r.left_top(), r.right_top()], s); } Place::Below => { p.line_segment([r.left_bottom(), r.right_bottom()], s); } }
         }
         if let Some(q) = resp.dnd_release_payload::<u64>() { let s = &mut self.docs[self.cur]; if s.doc.move_layer(*q, l.id, place) { s.touch_all(); s.commit("Reorder") } }
-        resp.context_menu(|ui| { self.pick_quiet(l.id); self.items(ui, &[Some(Cmd::LayerDup), Some(Cmd::LayerDel), Some(Cmd::LayerGroup), Some(Cmd::LayerUngroup), Some(Cmd::LayerClip), None, Some(Cmd::LayerRaster), Some(Cmd::LayerMerge), Some(Cmd::SelLayer), None, Some(Cmd::MaskAdd), Some(Cmd::MaskDel)]) });
+        resp.context_menu(|ui| { self.pick_quiet(l.id); self.items(ui, &[Some(Cmd::LayerDup), Some(Cmd::LayerDel), Some(Cmd::LayerGroup), Some(Cmd::LayerUngroup), Some(Cmd::LayerClip), None, Some(Cmd::LayerRaster), Some(Cmd::LayerMerge), Some(Cmd::SelLayer), Some(Cmd::LayerAllFrames), None, Some(Cmd::MaskAdd), Some(Cmd::MaskDel)]) });
         if let LayerKind::Group { children, open: true } = &l.kind { for c in children.iter().rev() { self.layer_row(ui, c, depth + 1) } }
     }
     fn pick(&mut self, id: u64, mask: bool) {

@@ -386,3 +386,139 @@ fn graphics_window_fits_a_phone() {
         assert!(r.left() >= 0.0 && r.right() <= 400.0, "{l}: {r:?}");
     }
 }
+
+fn button(h: &mut Harness<App>, name: &str) { h.get_by_role_and_label(eframe::egui::Role::Button, name).click(); h.run_steps(3) }
+/// A ball crossing the landscape in five frames.
+fn bouncing() -> Harness<'static, App> {
+    let mut h = with_doc();
+    h.state_mut().timeline = true;
+    h.run_steps(3);
+    button(&mut h, "Start animation");
+    {
+        let s = &mut h.state_mut().docs[0];
+        let mut p = Pixels::blank();
+        p.map_rect(IRect::new(60, 60, 160, 160), |x, y, _| if (x - 110).pow(2) + (y - 110).pow(2) < 2500 { [220, 60, 40, 255] } else { [0; 4] });
+        s.doc.insert(Layer::raster("Ball", p));
+        s.touch_all();
+        s.commit("Ball");
+    }
+    button(&mut h, "+ Copy");
+    pick(&mut h, Tool::Move);
+    drag(&mut h, (110.0, 110.0), (610.0, 310.0));
+    cmd(&mut h, Cmd::FramePrev);
+    button(&mut h, "In-between…");
+    if let Some(Dialog::Tween(n)) = &mut h.state_mut().dialog { *n = 3.0 }
+    h.run_steps(2);
+    button(&mut h, "Add frames");
+    h
+}
+fn ball(h: &mut Harness<App>) -> (i32, i32) { let d = &ds(h).doc; let b = d.layers.iter().find(|l| l.name == "Ball").unwrap().bounds(); (b.x0, b.y0) }
+#[test]
+fn timeline_builds_plays_and_undoes_an_animation() {
+    let mut h = bouncing();
+    assert_eq!(ds(&h).doc.anim.len(), 5);
+    let a = ball(&mut h);
+    button(&mut h, "Frame 3");
+    let b = ball(&mut h);
+    button(&mut h, "Frame 5");
+    let c = ball(&mut h);
+    assert!((a.0 + c.0 - 2 * b.0).abs() <= 2 && c.0 - a.0 > 490, "{a:?} {b:?} {c:?}");
+    // Looking at frames is not an edit; the image on the canvas follows.
+    let steps = ds(&h).hist.len();
+    assert_eq!(ds(&h).pixel(c.0 + 50, c.1 + 50), Some([220, 60, 40, 255]));
+    assert_ne!(ds(&h).pixel(a.0 + 50, a.1 + 50), Some([220, 60, 40, 255]));
+    h.state_mut().prefs.onion = true;
+    h.run_steps(8);
+    shot(&mut h, "timeline");
+    // Playing changes nothing, clicking the image stops it without painting.
+    let ctx = h.ctx.clone();
+    h.state_mut().run(&ctx, Cmd::Play);
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..12 { h.step(); seen.extend(ds(&h).play.as_ref().map(|p| p.frame)); }
+    assert_eq!(seen.len(), 5, "{seen:?}");
+    pick(&mut h, Tool::Brush);
+    assert!(ds(&h).playing());
+    click(&mut h, 300.0, 300.0);
+    assert!(!ds(&h).playing());
+    assert_eq!((ds(&h).hist.len(), ds(&h).doc.anim.frame), (steps, 4));
+    // Each edit is one step.
+    cmd(&mut h, Cmd::FrameReverse);
+    assert_eq!(ds(&h).doc.anim.frame, 0);
+    assert_eq!(ball(&mut h), c);
+    cmd(&mut h, Cmd::FrameDraw);
+    assert_eq!(ds(&h).doc.anim.len(), 6);
+    drag(&mut h, (100.0, 500.0), (300.0, 500.0));
+    let drawn = ds(&h).pixel(200, 500);
+    cmd(&mut h, Cmd::FrameNext);
+    assert_ne!(ds(&h).pixel(200, 500), drawn, "the drawing belongs to one frame");
+    for _ in 0..3 { cmd(&mut h, Cmd::Undo) }
+    assert_eq!((ds(&h).doc.anim.len(), ball(&mut h)), (5, c));
+    cmd(&mut h, Cmd::AnimDel);
+    assert!(ds(&h).doc.anim.is_empty());
+}
+#[test]
+fn animations_play_a_set_number_of_times_and_export() {
+    let mut h = bouncing();
+    h.state_mut().docs[0].doc.anim.plays = 1;
+    h.state_mut().docs[0].commit("Once");
+    cmd(&mut h, Cmd::Play);
+    h.run_steps(8);
+    assert!(!ds(&h).playing(), "it plays once");
+    cmd(&mut h, Cmd::Export);
+    assert!(matches!(h.state().dialog, Some(Dialog::Export { fmt }) if hexaphoto::engine::io::EXPORT_EXT[fmt] == "gif") && h.state().export_all);
+    shot(&mut h, "export_animation");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("anim");
+    std::fs::create_dir_all(&dir).unwrap();
+    for e in ["gif", "png"] {
+        let p = dir.join(format!("ball.{e}"));
+        assert!(h.state_mut().save_to(0, &p, 90, false));
+        h.state_mut().open_path(&p);
+        h.run_steps(3);
+        assert_eq!(ds(&h).doc.anim.len(), 5);
+        h.state_mut().cur = 0;
+    }
+    h.state_mut().export_all = false;
+    let p = dir.join("still.png");
+    assert!(h.state_mut().save_to(0, &p, 90, false));
+    assert!(!hexaphoto::engine::io::open(&p).unwrap().animated());
+}
+#[test]
+fn the_view_glides_and_motion_can_be_turned_off() {
+    let mut h = Harness::builder().with_size(vec2(1400.0, 900.0)).with_step_dt(0.05).build_eframe(|cc| App::new(&cc.egui_ctx, None, vec![]));
+    h.state_mut().prefs.motion = Some(true);
+    h.state_mut().docs.push(DocState::new(scene(), "a".into(), None));
+    h.run_steps(12);
+    let ctx = h.ctx.clone();
+    let z = ds(&h).zoom;
+    h.state_mut().run(&ctx, Cmd::ZoomIn);
+    h.run_steps(2);
+    let mid = ds(&h).zoom;
+    // A second command builds on where the first was heading.
+    h.state_mut().run(&ctx, Cmd::ZoomIn);
+    h.run_steps(10);
+    assert!(mid > z && mid < z * 1.5, "{z} {mid}");
+    assert!((ds(&h).zoom - z * 2.25).abs() < 0.01);
+    h.state_mut().run(&ctx, Cmd::Fit);
+    h.run_steps(10);
+    assert!((ds(&h).zoom - z).abs() < 0.001 && ds(&h).glide.is_none());
+    h.state_mut().run(&ctx, Cmd::Motion);
+    h.state_mut().run(&ctx, Cmd::ZoomIn);
+    h.run_steps(1);
+    assert!((ds(&h).zoom - z * 1.5).abs() < 0.001, "no glide");
+    assert_eq!(ctx.global_style().animation_time, 0.0);
+}
+#[test]
+fn phones_have_a_frames_sheet() {
+    let mut h = phone(412.0, 860.0);
+    if h.state().docs.is_empty() { h.state_mut().docs.push(DocState::new(scene(), "a.png".into(), None)); }
+    h.run_steps(3);
+    h.state_mut().sheet = Some(hexaphoto::ui::Sheet::Frames);
+    h.run_steps(4);
+    button(&mut h, "Start animation");
+    button(&mut h, "+ Copy");
+    assert_eq!(ds(&h).doc.anim.len(), 2);
+    h.run_steps(4);
+    shot(&mut h, "phone_frames");
+}

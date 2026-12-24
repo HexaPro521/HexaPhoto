@@ -24,6 +24,23 @@ pub fn cramped() -> bool {
     #[allow(unreachable_code)]
     false
 }
+/// Whether the person asked their system for less motion.
+pub fn calm() -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" { fn SystemParametersInfoW(action: u32, param: u32, out: *mut i32, flags: u32) -> i32; }
+        let mut on = 1;
+        // 0x1042 asks for the "Animation effects" setting.
+        return unsafe { SystemParametersInfoW(0x1042, 0, &mut on, 0) } != 0 && on == 0;
+    }
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    return imp::calm();
+    #[allow(unreachable_code)]
+    false
+}
+/// Bytes that the frames of an opened animation may hold.
+pub const ANIMATION_BYTES: u64 = if NARROW { 256 << 20 } else if DESKTOP { 3 << 30 } else { 400 << 20 };
 /// Bytes that undo history may hold beyond the open image.
 pub const HISTORY_BYTES: u64 = if NARROW { 256 << 20 } else if DESKTOP { 6 << 30 } else { 700 << 20 };
 /// Largest canvas area in pixels.
@@ -138,7 +155,10 @@ mod imp {
         fn js_load() -> Option<Vec<u8>>;
         #[wasm_bindgen(js_namespace = hexa, js_name = storePrefs)]
         fn js_store(bytes: &[u8]);
+        #[wasm_bindgen(js_namespace = hexa, js_name = calm)]
+        fn js_calm() -> bool;
     }
+    pub fn calm() -> bool { js_calm() }
     pub fn pick(p: Pick) {
         let v: Vec<String> = if p == Pick::Font { &["ttf", "otf", "ttc"][..] } else { crate::engine::io::OPEN_EXT }.iter().map(|e| format!(".{e}")).collect();
         js_pick(p as u32, &v.join(","));
@@ -182,6 +202,7 @@ mod imp {
         })
     }
     pub fn keyboard(on: bool) { with(|e, a| e.call_method(a, "keyboard", "(Z)V", &[JValue::Bool(on as u8)]).map(|_| ())) }
+    pub fn calm() -> bool { let mut on = true; with(|e, _| { on = e.call_static_method("android/animation/ValueAnimator", "areAnimatorsEnabled", "()Z", &[])?.z()?; Ok(()) }); !on }
     pub fn background() { with(|e, a| e.call_method(a, "background", "()V", &[]).map(|_| ())) }
     pub fn title(_: &str, _: bool) {}
     pub fn autosave(_: u64, _: Option<Vec<u8>>) {}

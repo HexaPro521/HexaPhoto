@@ -39,6 +39,7 @@ globalThis.hexa = {
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   },
+  calm: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
   title(t, m) { document.title = t; modified = m; },
   autosave(key, bytes) {
     const id = `${session}:${key}`;

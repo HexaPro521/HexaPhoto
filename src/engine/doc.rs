@@ -187,8 +187,13 @@ pub struct Document {
     pub dpi: f32,
     pub layers: Vec<Layer>,
     pub active: u64,
+    #[serde(default)]
+    pub anim: super::anim::Anim,
     #[serde(skip)]
     pub sel: Option<Arc<Mask>>,
+    /// Something to tell the user after opening.
+    #[serde(skip)]
+    pub note: Option<String>,
 }
 fn dpi() -> f32 {
     72.0
@@ -226,11 +231,11 @@ impl Document {
             px.map_rect(IRect::new(0, 0, w as i32, h as i32), |_, _, _| c);
         }
         let l = Layer::raster(if bg.is_some() { "Background" } else { "Layer 1" }, px);
-        Self { w, h, dpi: 72.0, active: l.id, layers: vec![l], sel: None }
+        Self { w, h, dpi: 72.0, active: l.id, layers: vec![l], anim: Default::default(), sel: None, note: None }
     }
     pub fn from_pixels(w: u32, h: u32, data: &[[u8; 4]], name: &str) -> Self {
         let l = Layer::raster(name, TileMap::from_vec(IRect::new(0, 0, w as i32, h as i32), data, [0; 4]));
-        Self { w, h, dpi: 72.0, active: l.id, layers: vec![l], sel: None }
+        Self { w, h, dpi: 72.0, active: l.id, layers: vec![l], anim: Default::default(), sel: None, note: None }
     }
     pub fn rect(&self) -> IRect {
         IRect::new(0, 0, self.w as i32, self.h as i32)
@@ -324,7 +329,11 @@ impl Document {
     }
     pub fn duplicate(&mut self, id: u64) -> bool {
         let Some(mut l) = self.layer(id).cloned() else { return false };
+        let ids = |l: &Layer| { let mut v = vec![]; l.visit(&mut |l| v.push(l.id)); v };
+        self.sync();
+        let old = ids(&l);
         l.refresh_ids();
+        self.copy_looks(&old, &ids(&l));
         l.name += " copy";
         let nid = l.id;
         let mut l = Some(l);

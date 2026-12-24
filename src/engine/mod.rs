@@ -1,5 +1,6 @@
 //! UI-independent image engine.
 pub mod adjust;
+pub mod anim;
 pub mod blend;
 pub mod compose;
 pub mod doc;

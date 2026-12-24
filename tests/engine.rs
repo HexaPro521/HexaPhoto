@@ -396,3 +396,92 @@ fn large_photo_filters_fit_in_memory() {
     let _ = composite(&d, d.rect());
     println!("done");
 }
+
+fn walk() -> Document {
+    // A red square moves over a white background while a blue one appears in the second frame only.
+    let mut d = Document::new(64, 48, Some([255; 4]));
+    d.insert(Layer::raster("red", solid(IRect::new(0, 0, 8, 8), RED)));
+    let red = d.active;
+    d.start_animation();
+    d.add_frame();
+    d.active_mut().unwrap().translate(20, 10);
+    d.moved(red, 20, 10);
+    d.add_drawing();
+    d.active_mut().unwrap().raster_mut().unwrap().map_rect(IRect::new(50, 40, 60, 48), |_, _, _| BLUE);
+    d
+}
+fn pick(d: &Document, i: usize, x: usize, y: usize) -> [u8; 4] { d.render_frame(i)[y * d.w as usize + x] }
+#[test]
+fn frames_remember_layers_and_moves() {
+    let mut d = walk();
+    assert_eq!((d.anim.len(), d.anim.frame), (3, 2));
+    let w = [255; 4];
+    assert_eq!([pick(&d, 0, 2, 2), pick(&d, 0, 22, 12), pick(&d, 0, 52, 42)], [RED, w, w]);
+    assert_eq!([pick(&d, 1, 2, 2), pick(&d, 1, 22, 12), pick(&d, 1, 52, 42)], [w, RED, w]);
+    assert_eq!([pick(&d, 2, 2, 2), pick(&d, 2, 22, 12), pick(&d, 2, 52, 42)], [w, w, BLUE], "a new drawing hides the previous one");
+    // Later layers show everywhere, and copies follow their original.
+    d.select_frame(1);
+    d.insert(Layer::raster("caption", solid(IRect::new(0, 40, 4, 48), BLUE)));
+    assert!((0..3).all(|i| pick(&d, i, 1, 44) == BLUE));
+    let red = d.layers[1].id;
+    d.duplicate(red);
+    let copy = d.active;
+    d.remove(red);
+    d.active = copy;
+    assert_eq!([pick(&d, 0, 2, 2), pick(&d, 1, 22, 12), pick(&d, 2, 22, 12)], [RED, RED, w]);
+    // Whole-image edits keep each frame's moves.
+    let mut r = d.clone();
+    rotate90(&mut r, true);
+    assert_eq!([pick(&r, 0, 45, 2), pick(&r, 1, 35, 22)], [RED, RED]);
+    flip(&mut r, true);
+    assert_eq!([pick(&r, 0, 2, 2), pick(&r, 1, 12, 22)], [RED, RED]);
+    let mut r = d.clone();
+    resize(&mut r, 128, 96, Sampling::Nearest);
+    assert_eq!([pick(&r, 0, 6, 6), pick(&r, 1, 46, 26)], [RED, RED]);
+    let mut r = d.clone();
+    set_canvas(&mut r, -5, -5, 80, 60);
+    assert_eq!([pick(&r, 0, 7, 7), pick(&r, 1, 27, 17)], [RED, RED]);
+    // Order, in-betweens and deletion.
+    let mut r = d.clone();
+    r.select_frame(0);
+    assert!(r.tween(1));
+    assert_eq!(pick(&r, 1, 12, 7), RED, "halfway");
+    r.move_frame(0, 3);
+    assert_eq!((r.anim.frame, pick(&r, 3, 2, 2)), (3, RED));
+    r.reverse_frames();
+    assert_eq!((r.anim.frame, pick(&r, 0, 2, 2)), (0, RED));
+    let n = d.count();
+    d.delete_frame(2);
+    assert_eq!((d.anim.len(), d.count()), (2, n - 1), "the deleted drawing's layer goes too");
+    let k = d.frame_keys();
+    assert_ne!(k[0], k[1]);
+    assert_eq!(k, d.frame_keys());
+    let before: Vec<_> = (0..2).map(|i| d.render_frame(i)).collect();
+    d.flatten_frames();
+    assert_eq!(d.count(), 2);
+    assert_eq!(before, (0..2).map(|i| d.render_frame(i)).collect::<Vec<_>>());
+}
+#[test]
+fn animations_survive_every_file_format() {
+    let mut d = walk();
+    d.anim.plays = 3;
+    d.set_frame_ms(250, false);
+    // Frames that clear pixels are the hard case for GIF.
+    d.layers[0].visible = false;
+    d.show_in_all_frames(d.layers[0].id);
+    let bg = d.layers[0].id;
+    d.layer_mut(bg).unwrap().visible = false;
+    for i in [0, 1] { d.select_frame(i); d.layer_mut(bg).unwrap().visible = false; }
+    let want: Vec<_> = (0..3).map(|i| d.render_frame(i)).collect();
+    assert!(want.iter().all(|f| f.iter().any(|p| p[3] == 0)));
+    for (e, name) in [("hexa", "a.hexa"), ("gif", "a.gif"), ("png", "a.png")] {
+        let (b, _) = io::encode_as(&mut d, e, 90, true).unwrap();
+        let r = io::decode(&b, std::path::Path::new(name)).unwrap();
+        assert_eq!((r.anim.len(), r.anim.plays), (3, 3), "{e}");
+        assert_eq!(r.anim.frames.iter().map(|f| f.ms).collect::<Vec<_>>(), [100, 100, 250], "{e}");
+        for (i, f) in want.iter().enumerate() { assert!(*f == r.render_frame(i), "{e} frame {i}"); }
+    }
+    let (b, _) = io::encode_as(&mut d, "png", 90, false).unwrap();
+    assert!(!io::decode(&b, std::path::Path::new("a.png")).unwrap().animated());
+    assert!(io::encode(&mut d, "psd", 90).unwrap().1.iter().any(|n| n.contains("Animation")));
+}

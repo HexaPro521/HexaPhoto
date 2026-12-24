@@ -174,7 +174,7 @@ impl App {
     }
     pub fn nudge(&mut self, dx: i32, dy: i32) {
         if let Some(t) = &mut self.transform { t.quad = t.quad.map(|p| add(p, [dx as f32, dy as f32])); t.changed = true; return self.preview_transform(false) }
-        if self.tool == Tool::Move && let Some(s) = self.ds() && let Some(l) = s.doc.active_mut() && !l.lock_pos { l.translate(dx, dy); self.live("Nudge") }
+        if self.tool == Tool::Move && let Some(s) = self.ds() && let Some(l) = s.doc.active_mut() && !l.lock_pos { l.translate(dx, dy); let a = s.doc.active; s.doc.moved(a, dx, dy); self.live("Nudge") }
     }
     fn close_poly(&mut self) {
         let v = std::mem::take(&mut self.poly);
@@ -222,8 +222,7 @@ impl App {
         let resp = ui.allocate_rect(r, Sense::click_and_drag());
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("canvas-rect"), r));
         let p = ui.painter_at(r);
-        if self.docs[self.cur].fit { let s = &mut self.docs[self.cur]; s.fit_to(r, ppp, 1.0); }
-        if let Act::ZoomTo(f) = self.act { self.act = Act::None; let s = &mut self.docs[self.cur]; let z = if f == 0.0 { 1.0 } else { s.zoom * f }; s.zoom_at(r, ppp, r.center(), z) }
+        self.view(&ctx, r, ppp);
         self.ppp = ppp;
         self.input(ui, &resp, r, ppp);
         // Backdrop, image, overlays.
@@ -232,18 +231,60 @@ impl App {
         let ir = Rect::from_min_size(r.min + s.pan, vec2(s.doc.w as f32, s.doc.h as f32) * k);
         let vis = ir.intersect(r);
         if vis.is_positive() { widgets::checker(&p, vis, 8.0) }
-        s.paint(&ctx, &p, r, ppp);
+        // A newly shown image fades in.
+        let mut ip = p.clone();
+        ip.set_opacity(self.since(self.shown.1, 0.18, &ctx));
+        if self.paint_animation(&ctx, &ip, ir, true) { p.rect_stroke(ir, 0.0, Line::new(1.0, Color32::BLACK), egui::StrokeKind::Outside); return }
+        self.docs[self.cur].paint(&ctx, &ip, r, ppp);
+        self.paint_animation(&ctx, &ip, ir, false);
+        let s = &self.docs[self.cur];
         p.rect_stroke(ir, 0.0, Line::new(1.0, Color32::BLACK), egui::StrokeKind::Outside);
         if self.grid || s.zoom >= 12.0 { grid(&p, r, s, ppp, self.grid) }
         self.overlays(ui, &p, r, ppp);
         self.cursor_overlay(ui, &resp, &p, r, ppp);
     }
 
+    /// Follows view commands, gliding to the new place unless motion is off.
+    fn view(&mut self, ctx: &egui::Context, r: Rect, ppp: f32) {
+        let (motion, now) = (self.motion(), self.time);
+        let mut jump = std::mem::take(&mut self.glide);
+        let s = &mut self.docs[self.cur];
+        let shown = (s.zoom, s.pan);
+        // Commands build on where the view is heading.
+        let old = s.glide.take();
+        if let Some(g) = &old { (s.zoom, s.pan) = g.to }
+        if s.fit { s.fit_to(r, ppp, 1.0) }
+        if let Act::ZoomTo(f) = self.act { self.act = Act::None; let z = if f == 0.0 { 1.0 } else { s.zoom * f }; s.zoom_at(r, ppp, r.center(), z); jump = true }
+        if let Some((c, z)) = self.zoom_req.take() {
+            let zoom = match z { Err(f) => s.zoom * f, Ok(d) => (r.width() * ppp / d[0].max(1.0)).min(r.height() * ppp / d[1].max(1.0)) };
+            let at = s.to_screen(r, ppp, c);
+            s.zoom_at(r, ppp, at, zoom);
+            if z.is_ok() { let at = s.to_screen(r, ppp, c); s.pan += r.center() - at }
+            jump = true;
+        }
+        let to = (s.zoom, s.pan);
+        s.glide = if jump { (motion && to != shown).then_some(super::state::Glide { from: shown, to, at: now }) } else { old.map(|g| super::state::Glide { to, ..g }) };
+        if let Some(g) = &s.glide {
+            let t = theme::ease(((now - g.at) / 0.22) as f32);
+            if t >= 1.0 { s.glide = None; return }
+            let ((za, pa), (zb, pb)) = (g.from, g.to);
+            let z = za * (zb / za).powf(t);
+            // Panning in step with the zoom keeps one point of the image still.
+            s.pan = pa + (pb - pa) * if (zb / za - 1.0).abs() > 0.001 { (z - za) / (zb - za) } else { t };
+            s.zoom = z;
+            ctx.request_repaint();
+        }
+    }
     fn input(&mut self, ui: &Ui, resp: &egui::Response, r: Rect, ppp: f32) {
         let ctx = ui.ctx().clone();
         let (mods, space, hover) = ctx.input(|i| (i.modifiers, i.key_down(egui::Key::Space), i.pointer.latest_pos()));
         let over_us = resp.contains_pointer() || resp.dragged();
         if self.dialog.is_some() { return self.view_input(&ctx, resp, r, ppp, hover) }
+        if self.docs[self.cur].playing() && matches!(self.act, Act::None) {
+            // Clicking the image stops playback instead of painting on a hidden frame.
+            if resp.contains_pointer() && ctx.input(|i| i.pointer.any_pressed()) && !ctx.input(|i| i.pointer.middle_down()) { self.docs[self.cur].stop(); self.act = Act::Pan }
+            return self.view_input(&ctx, resp, r, ppp, hover);
+        }
         for e in ctx.input(|i| i.events.clone()) {
             if matches!(e, egui::Event::PointerMoved(_)) { self.touch = false }
             if let egui::Event::Touch { force, phase, .. } = e { self.touch = true; self.pressure = if matches!(phase, egui::TouchPhase::End | egui::TouchPhase::Cancel) { 1.0 } else { force.unwrap_or(1.0).clamp(0.02, 1.0) } }
@@ -282,7 +323,7 @@ impl App {
             // Replay every pointer position so quick strokes stay round.
             let path: Vec<P> = if matches!(self.act, Act::Stroke(_) | Act::Lasso(_)) { ctx.input(|i| i.events.iter().filter_map(|e| if let egui::Event::PointerMoved(q) = e { Some(*q) } else { None }).collect::<Vec<_>>()).into_iter().map(|q| self.docs[self.cur].to_doc(r, ppp, q)).collect() } else { vec![d] };
             let delta = ctx.input(|i| i.pointer.delta());
-            if matches!(self.act, Act::Pan) { let s = &mut self.docs[self.cur]; s.pan += delta; s.fit = false } else { for q in path { self.drag(q, mods) } }
+            if matches!(self.act, Act::Pan) { let s = &mut self.docs[self.cur]; s.pan += delta; (s.fit, s.glide) = (false, None) } else { for q in path { self.drag(q, mods) } }
             if released { self.release(mods) }
             ctx.request_repaint();
         }
@@ -317,7 +358,7 @@ impl App {
         let at = hover.unwrap_or(r.center());
         if zoom != 1.0 { s.zoom_at(r, ppp, at, s.zoom * zoom) }
         else if alt && scroll != egui::Vec2::ZERO { s.zoom_at(r, ppp, at, s.zoom * ((scroll.x + scroll.y) / 200.0).exp()) }
-        else if scroll != egui::Vec2::ZERO { s.pan += scroll; s.fit = false }
+        else if scroll != egui::Vec2::ZERO { s.pan += scroll; (s.fit, s.glide) = (false, None) }
     }
     fn sample_color(&mut self, d: P, to_bg: bool) {
         if let Some(c) = self.docs[self.cur].pixel(d[0].floor() as i32, d[1].floor() as i32).filter(|c| c[3] > 0) {
@@ -535,7 +576,7 @@ impl App {
             Act::Drag { a, b } => self.release_drag(a, b, m),
             Act::Lasso(v) => if v.len() > 2 { let s = &self.docs[self.cur].doc; let q = Mask::polygon(s.w as i32, s.h as i32, &v); self.combine(q) } else if self.how == Combine::New { self.set_sel(None, "Deselect") },
             Act::Quick(q) => { let how = if self.how == Combine::Subtract { Combine::Subtract } else { Combine::Add }; self.how = how; self.combine(q.smooth(1.0)) }
-            Act::Move { done, .. } => { let s = &mut self.docs[self.cur]; if done != [0, 0] { s.commit("Move") } else if m.alt { s.revert_live() } }
+            Act::Move { id, done, .. } => { let s = &mut self.docs[self.cur]; if done != [0, 0] { s.doc.moved(id, done[0], done[1]); s.commit("Move") } else if m.alt { s.revert_live() } }
             Act::MovePixels { done, .. } => if done != [0, 0] { self.docs[self.cur].commit("Move pixels") },
             Act::Crop { .. } => if self.crop.is_some_and(|c| c[2] - c[0] < 1.0 || c[3] - c[1] < 1.0) { self.crop = None },
             _ => {}
@@ -600,14 +641,7 @@ impl App {
     fn brush_size(&self) -> f32 { self.prefs.brushes.get(&if self.tool == Tool::Quick { Tool::Quick } else { self.tool }).map_or(30.0, |b| b.size) }
 
     fn overlays(&mut self, ui: &Ui, p: &egui::Painter, r: Rect, ppp: f32) {
-        if let Some((c, z)) = self.zoom_req.take() {
-            let s = &mut self.docs[self.cur];
-            let zoom = match z { Err(f) => s.zoom * f, Ok(d) => (r.width() * ppp / d[0].max(1.0)).min(r.height() * ppp / d[1].max(1.0)) };
-            let at = s.to_screen(r, ppp, c);
-            s.zoom_at(r, ppp, at, zoom);
-            if z.is_ok() { let at = s.to_screen(r, ppp, c); s.pan += r.center() - at }
-            ui.ctx().request_repaint();
-        }
+        if self.zoom_req.is_some() { ui.ctx().request_repaint() }
         let time = ui.input(|i| i.time);
         let s = &mut self.docs[self.cur];
         // Marching ants.

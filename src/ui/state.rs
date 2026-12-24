@@ -33,6 +33,39 @@ pub struct DocState {
     stale: HashSet<(i32, i32)>,
     pub outline: Option<(usize, Vec<[[i32; 2]; 2]>)>,
     pub autosaved: u64,
+    pub frames: super::timeline::Frames,
+    pub play: Option<super::timeline::Play>,
+    pub glide: Option<Glide>,
+}
+/// A smooth change of view: zoom and pan at the start and end, and when it began.
+pub struct Glide { pub from: (f32, Vec2), pub to: (f32, Vec2), pub at: f64 }
+/// Reduces an area of an image by averaging blocks of `s` pixels.
+pub fn shrink(src: &[[u8; 4]], w: usize, r: IRect, s: i32) -> ColorImage {
+    use rayon::prelude::*;
+    let (tw, th) = ((r.w() + s - 1) / s, (r.h() + s - 1) / s);
+    let mut px = vec![Color32::TRANSPARENT; (tw * th) as usize];
+    px.par_chunks_mut(tw as usize).enumerate().for_each(|(ty, row)| {
+        for (tx, o) in row.iter_mut().enumerate() {
+            let (x0, y0) = (r.x0 + tx as i32 * s, r.y0 + ty as i32 * s);
+            if s == 1 {
+                let p = src[y0 as usize * w + x0 as usize];
+                *o = Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3]);
+                continue;
+            }
+            // At most 4x4 samples per output pixel.
+            let st = (s / 4).max(1);
+            let (mut a, mut n) = ([0u32; 4], 0);
+            for y in (y0..(y0 + s).min(r.y1)).step_by(st as usize) { for x in (x0..(x0 + s).min(r.x1)).step_by(st as usize) {
+                let p = src[y as usize * w + x as usize];
+                for c in 0..3 { a[c] += p[c] as u32 * p[3] as u32 }
+                a[3] += p[3] as u32;
+                n += 1;
+            } }
+            let q = |v: u32| (v / (255 * n)) as u8;
+            *o = Color32::from_rgba_premultiplied(q(a[0]), q(a[1]), q(a[2]), (a[3] / n) as u8);
+        }
+    });
+    ColorImage::new([tw as usize, th as usize], px)
 }
 impl DocState {
     pub fn new(doc: Document, name: String, path: Option<PathBuf>) -> Self {
@@ -40,7 +73,7 @@ impl DocState {
         let rev = next_rev();
         let mut s = Self {
             key, hist: vec![("Open".into(), doc.clone(), rev)], idx: 0, saved: rev, path, uri: String::new(), name, zoom: 1.0, pan: Vec2::ZERO, fit: true, edit_mask: false, pending: None,
-            comp: vec![], comp_rev: 0, dirty: IRect::EMPTY, level: 0, chunks: HashMap::new(), stale: HashSet::new(), outline: None, autosaved: rev, doc,
+            comp: vec![], comp_rev: 0, dirty: IRect::EMPTY, level: 0, chunks: HashMap::new(), stale: HashSet::new(), outline: None, autosaved: rev, frames: Default::default(), play: None, glide: None, doc,
         };
         s.resized();
         s
@@ -120,6 +153,7 @@ impl DocState {
     pub fn zoom_at(&mut self, r: Rect, ppp: f32, at: Pos2, zoom: f32) {
         let d = self.to_doc(r, ppp, at);
         self.zoom = zoom.clamp(0.01, 64.0);
+        self.glide = None;
         self.pan = at - r.min - vec2(d[0], d[1]) * self.scale(ppp);
         self.fit = false;
     }
@@ -159,7 +193,7 @@ impl DocState {
             for cx in vis.x0 / c..=(vis.x1 - 1) / c {
                 let r = IRect::new(cx * c, cy * c, ((cx + 1) * c).min(w), ((cy + 1) * c).min(h));
                 if self.stale.remove(&(cx, cy)) || !self.chunks.contains_key(&(cx, cy)) {
-                    let img = self.chunk_image(r, level);
+                    let img = shrink(&self.comp, w as usize, r, 1 << level);
                     let o = TextureOptions { magnification: egui::TextureFilter::Nearest, ..TextureOptions::LINEAR };
                     match self.chunks.get_mut(&(cx, cy)) {
                         Some(t) => t.set(img, o),
@@ -173,35 +207,6 @@ impl DocState {
             }
         }
         if self.chunks.len() > 400 { self.chunks.clear() }
-    }
-    fn chunk_image(&self, r: IRect, level: u32) -> ColorImage {
-        use rayon::prelude::*;
-        let s = 1i32 << level;
-        let (tw, th) = ((r.w() + s - 1) / s, (r.h() + s - 1) / s);
-        let w = self.doc.w as usize;
-        let mut px = vec![Color32::TRANSPARENT; (tw * th) as usize];
-        px.par_chunks_mut(tw as usize).enumerate().for_each(|(ty, row)| {
-            for (tx, o) in row.iter_mut().enumerate() {
-                let (x0, y0) = (r.x0 + tx as i32 * s, r.y0 + ty as i32 * s);
-                if s == 1 {
-                    let p = self.comp[y0 as usize * w + x0 as usize];
-                    *o = Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3]);
-                    continue;
-                }
-                // At most 4x4 samples per output pixel.
-                let st = (s / 4).max(1);
-                let (mut a, mut n) = ([0u32; 4], 0);
-                for y in (y0..(y0 + s).min(r.y1)).step_by(st as usize) { for x in (x0..(x0 + s).min(r.x1)).step_by(st as usize) {
-                    let p = self.comp[y as usize * w + x as usize];
-                    for c in 0..3 { a[c] += p[c] as u32 * p[3] as u32 }
-                    a[3] += p[3] as u32;
-                    n += 1;
-                } }
-                let q = |v: u32| (v / (255 * n)) as u8;
-                *o = Color32::from_rgba_premultiplied(q(a[0]), q(a[1]), q(a[2]), (a[3] / n) as u8);
-            }
-        });
-        ColorImage::new([tw as usize, th as usize], px)
     }
     pub fn pixel(&self, x: i32, y: i32) -> Option<[u8; 4]> {
         self.doc.rect().contains(x, y).then(|| self.comp.get(y as usize * self.doc.w as usize + x as usize).copied()).flatten()

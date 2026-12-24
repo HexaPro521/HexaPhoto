@@ -8,6 +8,11 @@ pub const TEXT: Color32 = Color32::from_rgb(218, 218, 220);
 pub const DIM: Color32 = Color32::from_rgb(150, 150, 154);
 pub const ACCENT: Color32 = Color32::from_rgb(232, 163, 61);
 
+/// Blends two colors for hover and selection changes.
+pub fn fade(a: Color32, b: Color32, t: f32) -> Color32 { a.lerp_to_gamma(b, t) }
+/// Fast start, gentle stop.
+pub fn ease(t: f32) -> f32 { 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3) }
+
 pub fn apply(ctx: &egui::Context) {
     let mut f = FontDefinitions::default();
     let mut add = |name: &str, b: Vec<u8>, first: bool| {

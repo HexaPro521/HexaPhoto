@@ -138,16 +138,20 @@ pub fn flip(d: &mut Document, horizontal: bool) {
     let (w, h) = (d.w as i32, d.h as i32);
     if horizontal {
         remap(d, d.w, d.h, |r| IRect::new(w - r.x1, r.y0, w - r.x0, r.y1), |x, y| (w - 1 - x, y));
+        d.anim.map_moves([-1.0, 0.0, 0.0, 1.0]);
     } else {
         remap(d, d.w, d.h, |r| IRect::new(r.x0, h - r.y1, r.x1, h - r.y0), |x, y| (x, h - 1 - y));
+        d.anim.map_moves([1.0, 0.0, 0.0, -1.0]);
     }
 }
 pub fn rotate90(d: &mut Document, clockwise: bool) {
     let (w, h) = (d.w as i32, d.h as i32);
     if clockwise {
         remap(d, d.h, d.w, |r| IRect::new(h - r.y1, r.x0, h - r.y0, r.x1), |x, y| (y, h - 1 - x));
+        d.anim.map_moves([0.0, -1.0, 1.0, 0.0]);
     } else {
         remap(d, d.h, d.w, |r| IRect::new(r.y0, w - r.x1, r.y1, w - r.x0), |x, y| (w - 1 - y, x));
+        d.anim.map_moves([0.0, 1.0, -1.0, 0.0]);
     }
 }
 /// Changes the canvas; `(x, y)` is the new origin in old coordinates.
@@ -162,6 +166,7 @@ pub fn rotate_any(d: &mut Document, deg: f32) {
     let (nw, nh) = ((w * c.abs() + h * s.abs()).round().max(1.0), (w * s.abs() + h * c.abs()).round().max(1.0));
     let f = |p: [f32; 2]| { let (x, y) = (p[0] - w / 2.0, p[1] - h / 2.0); [x * c - y * s + nw / 2.0, x * s + y * c + nh / 2.0] };
     warp_all(d, f, Sampling::Bicubic);
+    d.anim.map_moves([c, -s, s, c]);
     (d.w, d.h, d.sel) = (nw as u32, nh as u32, None);
 }
 pub fn resize(d: &mut Document, w: u32, h: u32, sampling: Sampling) {
@@ -174,6 +179,7 @@ pub fn resize(d: &mut Document, w: u32, h: u32, sampling: Sampling) {
         }
     }));
     warp_all(d, |p| [p[0] * kx, p[1] * ky], sampling);
+    d.anim.map_moves([kx, 0.0, 0.0, ky]);
     (d.w, d.h, d.sel) = (w, h, None);
 }
 fn warp_all(d: &mut Document, f: impl Fn([f32; 2]) -> [f32; 2], sampling: Sampling) {

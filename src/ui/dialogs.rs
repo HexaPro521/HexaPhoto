@@ -100,6 +100,7 @@ pub enum Dialog {
     ImageSize { w: f32, h: f32, dpi: f32, link: bool, sampling: Sampling },
     CanvasSize { w: f32, h: f32, anchor: (i32, i32) },
     Rotate(f32),
+    Tween(f32),
     SelMod(Cmd, f32),
     ColorRange { color: [f32; 3], fuzz: f32 },
     StrokeSel { width: f32, pos: usize },
@@ -136,9 +137,12 @@ fn buttons(ui: &mut Ui, ok: &str) -> Out {
 
 impl App {
     pub fn dialogs(&mut self, ctx: &egui::Context) {
-        let Some(mut d) = self.dialog.take() else { return };
+        let Some(mut d) = self.dialog.take() else { self.dialog_at = None; return };
+        // Dialogs rise into place while they fade in.
+        let at = *self.dialog_at.get_or_insert(self.time);
+        let rise = 16.0 * (1.0 - self.since(at, 0.2, ctx));
         let title = match &d {
-            Dialog::New { .. } => "New image".into(), Dialog::ImageSize { .. } => "Image size".into(), Dialog::CanvasSize { .. } => "Canvas size".into(), Dialog::Rotate(_) => "Rotate image".into(),
+            Dialog::New { .. } => "New image".into(), Dialog::ImageSize { .. } => "Image size".into(), Dialog::CanvasSize { .. } => "Canvas size".into(), Dialog::Rotate(_) => "Rotate image".into(), Dialog::Tween(_) => "Fill in between".into(),
             Dialog::SelMod(c, _) => c.label().trim_end_matches('…').to_string(), Dialog::ColorRange { .. } => "Color range".into(), Dialog::StrokeSel { .. } => "Stroke selection".into(), Dialog::Export { .. } => "Export image".into(), Dialog::SaveName { .. } => "Save as".into(),
             Dialog::Live(l) => l.kind.name().into(), Dialog::ConfirmClose(_) | Dialog::ConfirmQuit => "Unsaved changes".into(), Dialog::Recover(_) => "Recover unsaved work".into(), Dialog::Message(t, _) => t.clone(), Dialog::Help => "Shortcuts and help".into(), Dialog::Graphics { .. } => "Graphics".into(),
         };
@@ -148,7 +152,7 @@ impl App {
         let mut out = Out::Open;
         let w = egui::Window::new(title.as_str()).id(egui::Id::unique("dialog")).collapsible(false).resizable(false).order(egui::Order::Foreground);
         // Live filters sit to the side so the image stays visible.
-        let w = if live && self.compact { w.default_pos(area.left_bottom() + vec2(12.0, -300.0)) } else if live { w.default_pos(area.right_top() + vec2(-660.0, 110.0)) } else { w.pivot(egui::Align2::CENTER_CENTER).current_pos(area.center()) };
+        let w = if live && self.compact { w.default_pos(area.left_bottom() + vec2(12.0, -300.0)) } else if live { w.default_pos(area.right_top() + vec2(-660.0, 110.0)) } else { w.pivot(egui::Align2::CENTER_CENTER).current_pos(area.center() + vec2(0.0, rise)) };
         w.show(ctx, |ui| { ui.set_min_width(290.0); out = self.dialog_body(ui, &mut d) });
         if self.dialog.is_some() { return }
         match out {
@@ -190,11 +194,21 @@ impl App {
                 buttons(ui, "Apply")
             }
             Dialog::Rotate(a) => { widgets::slider(ui, "Angle (clockwise)", a, -180.0, 180.0, false); buttons(ui, "Rotate") }
+            Dialog::Tween(n) => {
+                ui.set_max_width(320.0);
+                widgets::slider(ui, "New frames", n, 1.0, 60.0, true);
+                ui.label(egui::RichText::new("Blends layer position and opacity from this frame to the next one. The last frame blends back to the first.").color(theme::DIM));
+                buttons(ui, "Add frames")
+            }
             Dialog::SelMod(_, v) => { widgets::slider(ui, "Pixels", v, 0.5, 250.0, false); buttons(ui, "Apply") }
             Dialog::ColorRange { color, fuzz } => { ui.horizontal(|ui| { widgets::rgb(ui, color); ui.label("Color to select"); }); widgets::slider(ui, "Fuzziness", fuzz, 1.0, 300.0, false); buttons(ui, "Select") }
             Dialog::StrokeSel { width, pos } => { widgets::slider(ui, "Width", width, 1.0, 100.0, false); ui.horizontal(|ui| for (i, n) in ["Outside", "Center", "Inside"].iter().enumerate() { ui.selectable_value(pos, i, *n); }); ui.label("Uses the foreground color."); buttons(ui, "Stroke") }
             Dialog::Export { fmt } => {
-                ui.horizontal_wrapped(|ui| for (i, n) in io::EXPORT_EXT.iter().enumerate() { ui.selectable_value(fmt, i, n.to_uppercase()); });
+                ui.horizontal_wrapped(|ui| for (i, n) in io::EXPORT_EXT.iter().enumerate() { if ui.selectable_value(fmt, i, n.to_uppercase()).changed() { self.export_all = *n == "gif" } });
+                if let Some(n) = self.docs.get(self.cur).map(|d| d.doc.anim.len()).filter(|n| *n > 1) {
+                    if io::animates(io::EXPORT_EXT[*fmt]) { ui.checkbox(&mut self.export_all, format!("Animated ({n} frames)")); if *fmt == 0 && self.export_all { ui.label("Animated PNG keeps full color and soft edges."); } }
+                    else { ui.label("Only the current frame. Use GIF or PNG for an animation."); }
+                }
                 if *fmt == 1 { let mut q = self.prefs.quality as f32; if widgets::slider(ui, "Quality", &mut q, 1.0, 100.0, true) { self.prefs.quality = q as u8 } ui.label("JPEG has no transparency; empty areas become white."); }
                 if *fmt == 7 { ui.label("Keeps layers. Text, shapes and effects are saved as pixels."); }
                 buttons(ui, "Export…")
@@ -203,7 +217,7 @@ impl App {
                 ui.label("Name");
                 ui.text_edit_singleline(name).accessible_name("Name");
                 ui.horizontal_wrapped(|ui| for i in 0..=io::EXPORT_EXT.len() { ui.selectable_value(fmt, i, save_ext(i).to_uppercase()); });
-                ui.label(egui::RichText::new(match save_ext(*fmt) { "hexa" => "Keeps everything editable.", "psd" => "Keeps layers; text, shapes and effects become pixels.", _ => "Flat image without layers." }).color(theme::DIM));
+                ui.label(egui::RichText::new(match save_ext(*fmt) { "hexa" => "Keeps everything editable.", "gif" => "Flat image. Animations keep every frame.", "psd" => "Keeps layers; text, shapes and effects become pixels.", _ => "Flat image without layers." }).color(theme::DIM));
                 buttons(ui, "Save")
             }
             Dialog::Live(l) => {
@@ -290,6 +304,7 @@ impl App {
             Dialog::ImageSize { w, h, dpi, sampling, .. } => if let Some(s) = self.ds() { if (w as u32, h as u32) != (s.doc.w, s.doc.h) { resize(&mut s.doc, w as u32, h as u32, sampling) } s.doc.dpi = dpi; s.touch_all(); s.commit("Image size") },
             Dialog::CanvasSize { w, h, anchor } => if let Some(s) = self.ds() { let f = |new: f32, old: u32, a: i32| -((new as i32 - old as i32) * a / 2); let (x, y) = (f(w, s.doc.w, anchor.0), f(h, s.doc.h, anchor.1)); set_canvas(&mut s.doc, x, y, w as u32, h as u32); s.touch_all(); s.commit("Canvas size") },
             Dialog::Rotate(a) => if a != 0.0 && let Some(s) = self.ds() { rotate_any(&mut s.doc, a); s.touch_all(); s.commit("Rotate") },
+            Dialog::Tween(n) => { let ok = self.ds().is_some_and(|s| s.doc.tween(n as usize)); if ok { if let Some(s) = self.ds() { s.touch_all(); s.commit("Fill in between") } } else { self.say(format!("An animation can have up to {} frames", crate::engine::anim::MAX_FRAMES)) } }
             Dialog::SelMod(c, v) => if let Some(m) = self.ds().and_then(|s| s.doc.sel.clone()) {
                 let m = match c { Cmd::SelFeather => m.feather(v), Cmd::SelGrow => m.expand(v), Cmd::SelShrink => m.contract(v), Cmd::SelBorder => m.border(v), _ => m.smooth(v) };
                 self.set_sel(m.some(), c.label().trim_end_matches('…'));

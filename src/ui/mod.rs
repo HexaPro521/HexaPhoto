@@ -8,6 +8,7 @@ pub mod icons;
 pub mod panels;
 pub mod state;
 pub mod theme;
+pub mod timeline;
 pub mod widgets;
 
 use crate::platform::{self, Incoming, Pick};
@@ -33,12 +34,16 @@ pub struct Prefs {
     /// Preferred graphics system, and whether layers and filters use the graphics card.
     pub api: crate::engine::gpu::Api,
     pub gpu: bool,
+    /// Shows neighboring animation frames faintly.
+    pub onion: bool,
+    /// Interface animations; unset follows the system.
+    pub motion: Option<bool>,
 }
 pub fn read_prefs(dir: &Path) -> Prefs { std::fs::read(dir.join("prefs.bin")).ok().and_then(|b| rmp_serde::from_slice(&b).ok()).unwrap_or_default() }
 impl Default for Prefs {
     fn default() -> Self {
         let s = |v: u32| [(v >> 16) as u8, (v >> 8) as u8, v as u8].map(|c| c as f32 / 255.0);
-        Self { brushes: HashMap::new(), recent: vec![], quality: 90, api: Default::default(), gpu: true, swatches: [0x000000, 0x4a4a4a, 0x9a9a9a, 0xffffff, 0xb3261e, 0xe8743b, 0xe8a33d, 0xf2d35b, 0x6b9b4b, 0x2f7d6b, 0x3b8fc4, 0x2b4c9b, 0x6a4aa5, 0xb0508c, 0x7a5236, 0xe8c9a8].map(s).to_vec() }
+        Self { brushes: HashMap::new(), recent: vec![], quality: 90, api: Default::default(), gpu: true, onion: false, motion: None, swatches: [0x000000, 0x4a4a4a, 0x9a9a9a, 0xffffff, 0xb3261e, 0xe8743b, 0xe8a33d, 0xf2d35b, 0x6b9b4b, 0x2f7d6b, 0x3b8fc4, 0x2b4c9b, 0x6a4aa5, 0xb0508c, 0x7a5236, 0xe8c9a8].map(s).to_vec() }
     }
 }
 /// Options shown in the bar above the canvas.
@@ -65,7 +70,7 @@ pub struct Opts {
     pub sampling: transform::Sampling,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Sheet { Color, Properties, Layers, History }
+pub enum Sheet { Color, Properties, Layers, History, Frames }
 #[derive(Clone)]
 pub struct Clip { pub px: Pixels, pub w: i32, pub h: i32, pub hash: u64 }
 
@@ -132,6 +137,17 @@ pub struct App {
     #[cfg(not(target_arch = "wasm32"))]
     pub startup: Option<graphics::Startup>,
     filtering: bool,
+    pub timeline: bool,
+    /// Write every frame when exporting to a format that allows it.
+    pub export_all: bool,
+    calm: bool,
+    /// The next view change glides.
+    glide: bool,
+    /// Image on screen and when it appeared; key 0 is the welcome page.
+    shown: (u64, f64),
+    /// When the open dialog appeared.
+    dialog_at: Option<f64>,
+    last_sheet: Sheet,
 }
 /// Where preferences and recovery files live.
 pub fn default_data_dir() -> Option<PathBuf> {
@@ -155,13 +171,21 @@ impl App {
             opts: Opts { combine: Combine::New, feather: 0.0, tolerance: 32.0, contiguous: true, all_layers: true, auto_select: false, gradient: Gradient::default(), grad_type: 0, grad_reverse: false, grad_from_colors: true, opacity: 1.0, sponge_up: true, shape_fill: true, shape_stroke: false, shape_width: 4.0, radius: 0.0, sides: 6.0, text: TextData::default(), crop_ratio: 0, sampling: transform::Sampling::Bicubic },
             act: Act::None, poly: vec![], pen: vec![], pen_closed: false, crop: None, transform: None, clone_src: None, clone_delta: None, last_stroke: None, dialog: None, last_filter: None, status: (String::new(), 0.0), clip: None, grid: false, panels: true, pressure: 1.0, cursor: None, how: Combine::New, zoom_req: None,
             hist: (0, [[0; 256]; 3]), rename: None, focus_text: false, thumbs: HashMap::new(), quitting: false, allow_quit: false, time: 0.0, data_dir, lock: None, autosave_at: 0.0,
-            saved_prefs: vec![], saving: vec![], close_after: None, compact: false, sheet: None, touch: false, alt_once: false, distort: false, gesture: false, held: None, last_ptr: None, keyboard: false, ppp: 1.0, display: String::new(), filtering: false,
+            saved_prefs: vec![], saving: vec![], close_after: None, compact: false, sheet: None, touch: false, alt_once: false, distort: false, gesture: false, held: None, last_ptr: None, keyboard: false, ppp: 1.0, display: String::new(), filtering: false, timeline: false, export_all: false, calm: platform::calm(), glide: false, shown: (0, 0.0), dialog_at: None, last_sheet: Sheet::Layers,
             #[cfg(not(target_arch = "wasm32"))]
             startup: None,
         };
         a.start_recovery();
         for f in files { a.open_path(&f) }
         a
+    }
+    pub fn motion(&self) -> bool { self.prefs.motion.unwrap_or(!self.calm) }
+    /// Eased progress of something that began at `at`, and a redraw while it runs.
+    pub fn since(&self, at: f64, secs: f64, ctx: &egui::Context) -> f32 {
+        let t = (self.time - at) / secs;
+        if t >= 1.0 || !self.motion() { return 1.0 }
+        ctx.request_repaint();
+        theme::ease(t as f32)
     }
     pub fn say(&mut self, s: impl Into<String>) { self.status = (s.into(), self.time + 6.0) }
     pub fn ds(&mut self) -> Option<&mut DocState> { self.docs.get_mut(self.cur) }
@@ -192,8 +216,10 @@ impl App {
         self.crop = None;
         self.poly.clear();
     }
-    fn add(&mut self, d: DocState) {
+    fn add(&mut self, mut d: DocState) {
         self.finish_modes(true);
+        if d.doc.animated() { self.timeline = true; if self.compact { self.say(format!("Animation with {} frames; find them under Frames", d.doc.anim.len())) } }
+        if let Some(n) = d.doc.note.take() { self.say(n) }
         self.docs.push(d);
         self.cur = self.docs.len() - 1;
     }
@@ -274,7 +300,8 @@ impl App {
         s.flush();
         let (key, rev, same) = (s.key, s.rev(), s.path.as_deref() == Some(Path::new(name)));
         let uri = if same && !export { s.uri.clone() } else { String::new() };
-        match io::encode(&mut s.doc, &io::ext(Path::new(name)), q) {
+        let e = io::ext(Path::new(name));
+        match io::encode_as(&mut s.doc, &e, q, if export { self.export_all } else { e == "gif" }) {
             Ok((bytes, notes)) => {
                 if !export { self.saving.retain(|s| s.0 != key); self.saving.push((key, rev, notes)) }
                 platform::save(if export { 0 } else { key }, name, &uri, bytes);
@@ -303,7 +330,7 @@ impl App {
         let Some(p) = path else { return false };
         self.save_to(i, &p, q, true)
     }
-    fn keeps_all(s: &DocState, p: &Path) -> bool { matches!(io::ext(p).as_str(), "hexa" | "psd") || (s.doc.count() == 1 && s.doc.active().is_some_and(|l| matches!(l.kind, LayerKind::Raster(_)) && l.fx.is_empty())) }
+    fn keeps_all(s: &DocState, p: &Path) -> bool { io::ext(p) == "hexa" || (io::ext(p) == "psd" && !s.doc.animated()) || (!s.doc.animated() && s.doc.count() == 1 && s.doc.active().is_some_and(|l| matches!(l.kind, LayerKind::Raster(_)) && l.fx.is_empty())) }
     #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     fn ask_save(_: &str) -> Option<PathBuf> { None }
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -316,7 +343,9 @@ impl App {
     }
     pub fn save_to(&mut self, i: usize, p: &Path, quality: u8, adopt: bool) -> bool {
         let Some(s) = self.docs.get_mut(i) else { return false };
-        match io::save(&mut s.doc, p, quality) {
+        let e = io::ext(p);
+        let r = io::encode_as(&mut s.doc, &e, quality, if adopt { e == "gif" } else { self.export_all }).and_then(|(b, n)| io::write_atomic(p, &b).map(|_| n));
+        match r {
             Ok(notes) => {
                 if adopt {
                     s.mark_saved();
@@ -502,7 +531,7 @@ impl App {
     }
     pub fn enabled(&self, c: Cmd) -> bool {
         use Cmd::*;
-        let Some(s) = self.docs.get(self.cur) else { return matches!(c, New | Open | AddFont | Quit | Paste | Help | Graphics | Panels | SwapColors | ResetColors | Grid) };
+        let Some(s) = self.docs.get(self.cur) else { return matches!(c, New | Open | AddFont | Quit | Paste | Help | Graphics | Motion | Panels | SwapColors | ResetColors | Grid) };
         let l = s.doc.active();
         match c {
             Undo => s.idx > 0 || s.pending.is_some(), Redo => s.idx + 1 < s.hist.len(),
@@ -514,6 +543,10 @@ impl App {
             MaskAdd => l.is_some_and(|l| l.mask.is_none()), MaskDel | MaskInvert => l.is_some_and(|l| l.mask.is_some()),
             MaskApply => l.is_some_and(|l| l.mask.is_some() && matches!(l.kind, LayerKind::Raster(_))),
             LastFilter => self.last_filter.is_some(),
+            Play | FrameDel | FramePrev | FrameNext | FrameTween | FrameReverse => s.doc.animated(),
+            FrameLeft => s.doc.anim.frame > 0, FrameRight => s.doc.anim.frame + 1 < s.doc.anim.len(),
+            FramesFromLayers => s.doc.layers.iter().filter(|l| !l.is_adjust()).count() > 1,
+            FrameFlatten | AnimDel => !s.doc.anim.is_empty(), LayerAllFrames => l.is_some() && s.doc.animated(),
             _ => true,
         }
     }
@@ -521,7 +554,8 @@ impl App {
         use Cmd::*;
         if !self.enabled(c) { return }
         // Commands act on settled state, except those that only change the view.
-        if !matches!(c, ZoomIn | ZoomOut | Fit | Actual | Grid | Panels | SwapColors | ResetColors | Help | Graphics | AddFont | Undo) {
+        if !matches!(c, ZoomIn | ZoomOut | Fit | Actual | Grid | Panels | Timeline | Onion | Motion | SwapColors | ResetColors | Help | Graphics | AddFont | Undo | Play) {
+            if let Some(s) = self.ds() { s.stop() }
             self.commit_transform();
             if let Some(s) = self.ds() { s.flush() }
         }
@@ -536,7 +570,11 @@ impl App {
             Place => platform::pick(Pick::Place),
             Save => { self.save(self.cur, false); }
             SaveAs => { self.save(self.cur, true); }
-            Export => self.dialog = Some(Dialog::Export { fmt: 0 }),
+            Export => {
+                let fmt = if self.docs[self.cur].doc.animated() { io::EXPORT_EXT.iter().position(|e| *e == "gif").unwrap_or(0) } else { 0 };
+                self.export_all = fmt > 0;
+                self.dialog = Some(Dialog::Export { fmt });
+            }
             Close => self.close(self.cur),
             Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Undo => if self.transform.is_some() { self.cancel_transform() } else if let Some(s) = self.ds() { s.undo() },
@@ -588,6 +626,7 @@ impl App {
                 }
             }),
             LayerMerge => self.merge_down(),
+            LayerFlatten if self.docs[self.cur].doc.animated() => self.frame_cmd(FrameFlatten),
             LayerFlatten => self.edit("Flatten", |d| {
                 let v = { d.prepare(); compose::composite(d, d.rect()) };
                 let l = Layer::raster("Background", TileMap::from_vec(d.rect(), &v, [0; 4]));
@@ -598,6 +637,11 @@ impl App {
             LayerUp => self.edit("Reorder", |d| { d.nudge(d.active, true); }),
             LayerDown => self.edit("Reorder", |d| { d.nudge(d.active, false); }),
             LayerFlipH | LayerFlipV => { self.begin_transform(); if let Some(t) = &mut self.transform { t.flip(c == LayerFlipH) } self.commit_transform() }
+            Play | FrameAdd | FrameDraw | FrameDel | FramePrev | FrameNext | FrameLeft | FrameRight | FrameReverse | FramesFromLayers | FrameFlatten | AnimDel | LayerAllFrames => { if c == Play { self.commit_transform() } self.frame_cmd(c) }
+            FrameTween => self.dialog = Some(Dialog::Tween(4.0)),
+            Timeline => if self.compact { self.sheet = if self.sheet == Some(Sheet::Frames) { None } else { Some(Sheet::Frames) } } else { self.timeline = !self.timeline },
+            Onion => self.prefs.onion = !self.prefs.onion,
+            Motion => self.prefs.motion = Some(!self.motion()),
             MaskAdd => { self.edit("Add mask", |d| { let sel = d.sel.take(); let r = d.rect(); if let Some(l) = d.active_mut() { let (ox, oy) = (l.ox, l.oy); let mut map = TileMap::new(if sel.is_some() { 0u8 } else { 255 }); if let Some(m) = sel { map.write(r.shift(-ox, -oy), &m.data) } l.mask = Some(LayerMask { map, enabled: true }) } }); if let Some(s) = self.ds() { s.edit_mask = true } }
             MaskInvert => self.edit("Invert mask", |d| if let Some(m) = d.active_mut().and_then(|l| l.mask.as_mut()) { let b = m.map.tile_bounds(); let v: Vec<u8> = m.map.read(b).iter().map(|v| 255 - v).collect(); m.map = TileMap::from_vec(b, &v, 255 - m.map.default_value()) }),
             MaskApply => self.edit("Apply mask", |d| if let Some(l) = d.active_mut() && let Some(m) = l.mask.take() && let Some(p) = l.raster_mut() { let b = p.tile_bounds(); p.map_rect(b, |x, y, v| { let a = (v[3] as u32 * m.map.get(x, y) as u32 / 255) as u8; if a == 0 { [0; 4] } else { [v[0], v[1], v[2], a] } }); p.trim() }),
@@ -610,7 +654,7 @@ impl App {
             SelFeather | SelGrow | SelShrink | SelBorder | SelSmooth => self.dialog = Some(Dialog::SelMod(c, 5.0)),
             SelMask => { self.edit("Selection to mask", |d| if let Some(l) = d.active_mut() { l.mask = None }); self.run(ctx, MaskAdd) }
             ZoomIn | ZoomOut | Actual => self.act = Act::ZoomTo(match c { ZoomIn => 1.5, ZoomOut => 1.0 / 1.5, _ => 0.0 }),
-            Fit => if let Some(s) = self.ds() { s.fit = true },
+            Fit => if let Some(s) = self.ds() { s.fit = true; self.glide = true },
             Grid => self.grid = !self.grid,
             Panels => self.panels = !self.panels,
             LastFilter => if let Some(k) = self.last_filter.clone() { let n = k.name(); self.apply_now(k, n) },
@@ -649,7 +693,9 @@ impl App {
             (base.opacity, base.mode, base.clip, base.visible) = (1.0, BlendMode::Normal, false, true);
             let mut m = compose::flatten(&mut [base, top], &low.name);
             (m.opacity, m.mode, m.clip, m.visible) = (low.opacity, low.mode, low.clip, low.visible);
-            d.active = m.id;
+            // Keeping the lower layer's identity keeps it in the same animation frames.
+            m.id = b;
+            d.active = b;
             if let Some(l) = d.layer_mut(b) { *l = m }
         });
     }
@@ -766,15 +812,19 @@ impl eframe::App for App {
         // On the web, app.js delivers dropped files instead.
         #[cfg(not(target_arch = "wasm32"))]
         for f in ctx.input(|i| i.raw.dropped_files.clone()) { { let p = f.path().to_path_buf(); if self.docs.is_empty() || !ctx.input(|i| i.modifiers.shift) { self.open_path(&p) } else { self.place(&p) } } }
+        let speed = if self.motion() { 0.15 } else { 0.0 };
+        if ui.style().animation_time != speed { ctx.all_styles_mut(|s| s.animation_time = speed); ui.style_mut().animation_time = speed }
         self.shortcuts(&ctx);
+        let key = self.docs.get(self.cur).map_or(0, |d| d.key);
+        if key != self.shown.0 || self.shown.1 == 0.0 { self.shown = (key, self.time) }
+        for (i, d) in self.docs.iter_mut().enumerate() { if i != self.cur { d.stop() } }
         self.menu_bar(ui);
         self.options_bar(ui);
         if self.compact { self.phone_bars(ui) } else {
             self.status_bar(ui);
-            if self.panels {
-                self.toolbox(ui);
-                self.side_panels(ui);
-            }
+            self.toolbox(ui);
+            self.side_panels(ui);
+            self.timeline_panel(ui);
         }
         self.tabs(ui);
         let view = egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG)).show(ui, |ui| if self.docs.is_empty() { self.welcome(ui) } else { self.canvas(ui) }).response.rect;
