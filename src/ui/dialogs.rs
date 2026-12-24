@@ -50,8 +50,8 @@ impl Live {
     fn compute(&self) -> impl FnOnce(&LiveKind) -> Pixels + Send + 'static {
         let (px, ox, oy, canvas, sel, lock) = (self.orig.clone(), self.ox, self.oy, self.canvas, self.sel.clone(), self.lock);
         move |k| match k {
-            LiveKind::Filter(f, p) => { let mut p = p.clone(); params::sanitize(f.params(), &mut p); filters::apply(&px, ox, oy, canvas, f.reach(&p), *f == Filter::Clouds, sel.as_deref(), lock, |b| f.run(&p, b)) }
-            LiveKind::Adjust(a) => { let c = Compiled::new(a); filters::apply(&px, ox, oy, canvas, 0, false, sel.as_deref(), lock, |b| b.map_color(|_, _, v| c.apply(v))) }
+            LiveKind::Filter(f, p) => { let mut p = p.clone(); params::sanitize(f.params(), &mut p); filters::apply_filter(&px, ox, oy, canvas, sel.as_deref(), lock, *f, &p) }
+            LiveKind::Adjust(a) => { filters::apply_adjust(&px, ox, oy, canvas, sel.as_deref(), lock, &Compiled::new(a)) }
         }
     }
     fn show(&self, app: &mut App, px: Pixels) {
@@ -111,6 +111,7 @@ pub enum Dialog {
     Recover(Vec<PathBuf>),
     Message(String, String),
     Help,
+    Graphics { api: crate::engine::gpu::Api, gpu: bool },
 }
 fn num(ui: &mut Ui, name: &str, v: &mut f32, min: f32, max: f32, suffix: &str) -> bool {
     ui.label(name);
@@ -138,7 +139,7 @@ impl App {
         let title = match &d {
             Dialog::New { .. } => "New image".into(), Dialog::ImageSize { .. } => "Image size".into(), Dialog::CanvasSize { .. } => "Canvas size".into(), Dialog::Rotate(_) => "Rotate image".into(),
             Dialog::SelMod(c, _) => c.label().trim_end_matches('…').to_string(), Dialog::ColorRange { .. } => "Color range".into(), Dialog::StrokeSel { .. } => "Stroke selection".into(), Dialog::Export { .. } => "Export image".into(), Dialog::SaveName { .. } => "Save as".into(),
-            Dialog::Live(l) => l.kind.name().into(), Dialog::ConfirmClose(_) | Dialog::ConfirmQuit => "Unsaved changes".into(), Dialog::Recover(_) => "Recover unsaved work".into(), Dialog::Message(t, _) => t.clone(), Dialog::Help => "Shortcuts and help".into(),
+            Dialog::Live(l) => l.kind.name().into(), Dialog::ConfirmClose(_) | Dialog::ConfirmQuit => "Unsaved changes".into(), Dialog::Recover(_) => "Recover unsaved work".into(), Dialog::Message(t, _) => t.clone(), Dialog::Help => "Shortcuts and help".into(), Dialog::Graphics { .. } => "Graphics".into(),
         };
         if let Dialog::Live(l) = &mut d { l.tick(self, ctx) }
         let live = matches!(d, Dialog::Live(_));
@@ -230,6 +231,23 @@ impl App {
                 buttons(ui, "Recover")
             }
             Dialog::Message(_, m) => { ui.set_max_width(460.0); ui.label(m.as_str()); ui.add_space(8.0); if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Escape)) { Out::Ok } else { Out::Open } }
+            #[cfg(target_arch = "wasm32")]
+            Dialog::Graphics { .. } => Out::Cancel,
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::Graphics { api, gpu } => {
+                use crate::engine::gpu::{Api, status};
+                ui.set_max_width(440.0);
+                egui::Grid::new("graphics").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                    ui.label("Window drawn by"); ui.add(egui::Label::new(self.display.as_str()).wrap()); ui.end_row();
+                    ui.label("Layers and filters"); ui.add(egui::Label::new(status()).wrap()); ui.end_row();
+                    ui.label("Graphics system");
+                    egui::ComboBox::from_id_salt("api").selected_text(api.name()).show_ui(ui, |ui| for a in Api::available() { ui.selectable_value(api, *a, a.name()); });
+                    ui.end_row();
+                });
+                ui.checkbox(gpu, "Use the graphics card for layers and filters");
+                ui.label(egui::RichText::new("Automatic picks the fastest card. A new graphics system is used the next time HexaPhoto starts.").color(theme::DIM));
+                buttons(ui, "OK")
+            }
             Dialog::Help => {
                 egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
                     ui.strong("Navigation");
@@ -303,6 +321,14 @@ impl App {
                     Err(e) => self.say(e),
                 }
             },
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::Graphics { api, gpu } => {
+                if gpu && !self.prefs.gpu { crate::engine::gpu::configure(api, true, || ()) } else { crate::engine::gpu::set_enabled(gpu) }
+                (self.prefs.api, self.prefs.gpu) = (api, gpu);
+                self.autosave_at = 0.0;
+            }
+            #[cfg(target_arch = "wasm32")]
+            Dialog::Graphics { .. } => {}
             Dialog::Message(..) | Dialog::Help => {}
         }
     }

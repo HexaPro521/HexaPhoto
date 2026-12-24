@@ -29,6 +29,9 @@ pub fn composite(doc: &Document, rect: IRect) -> Vec<[u8; 4]> {
     composite_layers(&doc.layers, rect)
 }
 pub fn composite_layers(layers: &[Layer], rect: IRect) -> Vec<[u8; 4]> {
+    super::gpu::composite(layers, rect).unwrap_or_else(|| composite_cpu(layers, rect))
+}
+pub fn composite_cpu(layers: &[Layer], rect: IRect) -> Vec<[u8; 4]> {
     let mut out = vec![[0u8; 4]; rect.len()];
     if rect.is_empty() {
         return out;

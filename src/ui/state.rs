@@ -136,10 +136,10 @@ impl DocState {
         if r.is_empty() { return }
         let d = compose::composite(&self.doc, r);
         let (w, n) = (self.doc.w as usize, r.w() as usize);
-        for (j, row) in d.chunks(n).enumerate() {
+        if r == self.doc.rect() { self.comp = d } else { for (j, row) in d.chunks(n).enumerate() {
             let o = (r.y0 as usize + j) * w + r.x0 as usize;
             self.comp[o..o + n].copy_from_slice(row);
-        }
+        } }
         self.comp_rev = next_rev();
         let c = CHUNK << self.level;
         for y in r.y0 / c..=(r.y1 - 1) / c { for x in r.x0 / c..=(r.x1 - 1) / c { self.stale.insert((x, y)); } }

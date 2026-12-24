@@ -2,6 +2,8 @@
 pub mod canvas;
 pub mod cmd;
 pub mod dialogs;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod graphics;
 pub mod icons;
 pub mod panels;
 pub mod state;
@@ -28,11 +30,15 @@ pub struct Prefs {
     pub recent: Vec<PathBuf>,
     pub swatches: Vec<[f32; 3]>,
     pub quality: u8,
+    /// Preferred graphics system, and whether layers and filters use the graphics card.
+    pub api: crate::engine::gpu::Api,
+    pub gpu: bool,
 }
+pub fn read_prefs(dir: &Path) -> Prefs { std::fs::read(dir.join("prefs.bin")).ok().and_then(|b| rmp_serde::from_slice(&b).ok()).unwrap_or_default() }
 impl Default for Prefs {
     fn default() -> Self {
         let s = |v: u32| [(v >> 16) as u8, (v >> 8) as u8, v as u8].map(|c| c as f32 / 255.0);
-        Self { brushes: HashMap::new(), recent: vec![], quality: 90, swatches: [0x000000, 0x4a4a4a, 0x9a9a9a, 0xffffff, 0xb3261e, 0xe8743b, 0xe8a33d, 0xf2d35b, 0x6b9b4b, 0x2f7d6b, 0x3b8fc4, 0x2b4c9b, 0x6a4aa5, 0xb0508c, 0x7a5236, 0xe8c9a8].map(s).to_vec() }
+        Self { brushes: HashMap::new(), recent: vec![], quality: 90, api: Default::default(), gpu: true, swatches: [0x000000, 0x4a4a4a, 0x9a9a9a, 0xffffff, 0xb3261e, 0xe8743b, 0xe8a33d, 0xf2d35b, 0x6b9b4b, 0x2f7d6b, 0x3b8fc4, 0x2b4c9b, 0x6a4aa5, 0xb0508c, 0x7a5236, 0xe8c9a8].map(s).to_vec() }
     }
 }
 /// Options shown in the bar above the canvas.
@@ -121,6 +127,11 @@ pub struct App {
     pub last_ptr: Option<egui::Pos2>,
     keyboard: bool,
     pub ppp: f32,
+    /// Card and graphics system that draw the window.
+    pub display: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub startup: Option<graphics::Startup>,
+    filtering: bool,
 }
 /// Where preferences and recovery files live.
 pub fn default_data_dir() -> Option<PathBuf> {
@@ -144,7 +155,9 @@ impl App {
             opts: Opts { combine: Combine::New, feather: 0.0, tolerance: 32.0, contiguous: true, all_layers: true, auto_select: false, gradient: Gradient::default(), grad_type: 0, grad_reverse: false, grad_from_colors: true, opacity: 1.0, sponge_up: true, shape_fill: true, shape_stroke: false, shape_width: 4.0, radius: 0.0, sides: 6.0, text: TextData::default(), crop_ratio: 0, sampling: transform::Sampling::Bicubic },
             act: Act::None, poly: vec![], pen: vec![], pen_closed: false, crop: None, transform: None, clone_src: None, clone_delta: None, last_stroke: None, dialog: None, last_filter: None, status: (String::new(), 0.0), clip: None, grid: false, panels: true, pressure: 1.0, cursor: None, how: Combine::New, zoom_req: None,
             hist: (0, [[0; 256]; 3]), rename: None, focus_text: false, thumbs: HashMap::new(), quitting: false, allow_quit: false, time: 0.0, data_dir, lock: None, autosave_at: 0.0,
-            saved_prefs: vec![], saving: vec![], close_after: None, compact: false, sheet: None, touch: false, alt_once: false, distort: false, gesture: false, held: None, last_ptr: None, keyboard: false, ppp: 1.0,
+            saved_prefs: vec![], saving: vec![], close_after: None, compact: false, sheet: None, touch: false, alt_once: false, distort: false, gesture: false, held: None, last_ptr: None, keyboard: false, ppp: 1.0, display: String::new(), filtering: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            startup: None,
         };
         a.start_recovery();
         for f in files { a.open_path(&f) }
@@ -489,7 +502,7 @@ impl App {
     }
     pub fn enabled(&self, c: Cmd) -> bool {
         use Cmd::*;
-        let Some(s) = self.docs.get(self.cur) else { return matches!(c, New | Open | AddFont | Quit | Paste | Help | Panels | SwapColors | ResetColors | Grid) };
+        let Some(s) = self.docs.get(self.cur) else { return matches!(c, New | Open | AddFont | Quit | Paste | Help | Graphics | Panels | SwapColors | ResetColors | Grid) };
         let l = s.doc.active();
         match c {
             Undo => s.idx > 0 || s.pending.is_some(), Redo => s.idx + 1 < s.hist.len(),
@@ -508,7 +521,7 @@ impl App {
         use Cmd::*;
         if !self.enabled(c) { return }
         // Commands act on settled state, except those that only change the view.
-        if !matches!(c, ZoomIn | ZoomOut | Fit | Actual | Grid | Panels | SwapColors | ResetColors | Help | AddFont | Undo) {
+        if !matches!(c, ZoomIn | ZoomOut | Fit | Actual | Grid | Panels | SwapColors | ResetColors | Help | Graphics | AddFont | Undo) {
             self.commit_transform();
             if let Some(s) = self.ds() { s.flush() }
         }
@@ -604,6 +617,7 @@ impl App {
             SwapColors => std::mem::swap(&mut self.fg, &mut self.bg),
             ResetColors => (self.fg, self.bg) = ([0.0; 3], [1.0; 3]),
             Help => self.dialog = Some(Dialog::Help),
+            Graphics => self.dialog = Some(Dialog::Graphics { api: self.prefs.api, gpu: self.prefs.gpu }),
         }
     }
     fn copy_internal(&mut self) -> bool {
@@ -738,6 +752,8 @@ impl eframe::App for App {
             let open = self.dialog.is_some() || egui::Popup::is_any_open(&ctx) || self.transform.is_some() || self.crop.is_some() || !self.poly.is_empty() || !self.pen.is_empty() || !matches!(self.act, Act::None);
             if !open && self.sheet.take().is_none() { platform::background() }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.startup.as_mut().is_some_and(|s| s.frame()) { self.startup = None }
         self.receive();
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_quit {
             self.finish_modes(true);
@@ -765,6 +781,9 @@ impl eframe::App for App {
         if self.compact { self.toast(&ctx, view) }
         self.dialogs(&ctx);
         self.settle(&ctx);
+        let filtering = matches!(self.dialog, Some(Dialog::Live(_)));
+        if self.filtering && !filtering { crate::engine::gpu::release() }
+        self.filtering = filtering;
         let idle = matches!(self.act, Act::None) && !ctx.input(|i| i.pointer.any_down());
         self.autosave(idle);
         let want = ctx.egui_wants_keyboard_input();
@@ -773,9 +792,9 @@ impl eframe::App for App {
         let id = egui::Id::unique("window-title");
         if ctx.data(|d| d.get_temp::<String>(id)).as_ref() != Some(&title) { platform::title(&title, self.docs.iter().any(|d| d.modified())); ctx.data_mut(|d| d.insert_temp(id, title.clone())); ctx.send_viewport_cmd(egui::ViewportCommand::Title(title)) }
     }
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[cfg(target_arch = "wasm32")]
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.shutdown() }
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(target_arch = "wasm32"))]
     fn on_exit(&mut self) { self.shutdown() }
 }
 

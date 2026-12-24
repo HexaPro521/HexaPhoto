@@ -8,6 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const TS: i32 = 256;
+/// Areas above this many pixels are copied in parallel.
+const BIG: usize = 1 << 20;
 const TLEN: usize = (TS * TS) as usize;
 
 static REV: AtomicU64 = AtomicU64::new(1);
@@ -93,6 +95,9 @@ impl<P: Pod + PartialEq + Send + Sync> TileMap<P> {
     pub fn tile_ids(&self) -> impl Iterator<Item = (usize, u64)> + '_ {
         self.tiles.values().map(|t| (Arc::as_ptr(t) as usize, (TLEN * size_of::<P>()) as u64))
     }
+    pub fn tile(&self, tx: i32, ty: i32) -> Option<&Arc<Vec<P>>> {
+        self.tiles.get(&(tx, ty))
+    }
     pub fn tile_count(&self) -> usize {
         self.tiles.len()
     }
@@ -132,6 +137,12 @@ impl<P: Pod + PartialEq + Send + Sync> TileMap<P> {
             return;
         }
         let w = rect.w() as usize;
+        if rect.len() > BIG && rect.h() > TS {
+            return out.par_chunks_mut(w * TS as usize).enumerate().for_each(|(i, o)| {
+                let y0 = rect.y0 + i as i32 * TS;
+                self.read_into(IRect::new(rect.x0, y0, rect.x1, (y0 + TS).min(rect.y1)), o)
+            });
+        }
         for ty in rect.y0.div_euclid(TS)..=(rect.y1 - 1).div_euclid(TS) {
             for tx in rect.x0.div_euclid(TS)..=(rect.x1 - 1).div_euclid(TS) {
                 let r = IRect::new(tx * TS, ty * TS, (tx + 1) * TS, (ty + 1) * TS).intersect(&rect);
@@ -163,30 +174,31 @@ impl<P: Pod + PartialEq + Send + Sync> TileMap<P> {
         }
         self.rev = next_rev();
         let w = rect.w() as usize;
+        let mut work = vec![];
         for ty in rect.y0.div_euclid(TS)..=(rect.y1 - 1).div_euclid(TS) {
             for tx in rect.x0.div_euclid(TS)..=(rect.x1 - 1).div_euclid(TS) {
-                let r = IRect::new(tx * TS, ty * TS, (tx + 1) * TS, (ty + 1) * TS).intersect(&rect);
-                let n = r.w() as usize;
-                let spans = (r.y0..r.y1).map(|y| {
-                    (
-                        ((y - ty * TS) * TS + r.x0 - tx * TS) as usize,
-                        (y - rect.y0) as usize * w + (r.x0 - rect.x0) as usize,
-                    )
-                });
-                let same = match self.tiles.get(&(tx, ty)) {
-                    Some(t) => spans.clone().all(|(d, s)| t[d..d + n] == data[s..s + n]),
-                    None => spans.clone().all(|(_, s)| data[s..s + n].iter().all(|p| *p == self.default)),
-                };
-                if same {
-                    continue;
-                }
-                let def = self.default;
-                let t = Arc::make_mut(self.tiles.entry((tx, ty)).or_insert_with(|| Arc::new(vec![def; TLEN])));
-                for (d, s) in spans {
-                    t[d..d + n].copy_from_slice(&data[s..s + n]);
-                }
+                work.push(((tx, ty), self.tiles.remove(&(tx, ty))));
             }
         }
+        let def = self.default;
+        let one = |(k, old): &mut ((i32, i32), Option<Arc<Vec<P>>>)| {
+            let r = IRect::new(k.0 * TS, k.1 * TS, (k.0 + 1) * TS, (k.1 + 1) * TS).intersect(&rect);
+            let n = r.w() as usize;
+            let spans = (r.y0..r.y1).map(|y| (((y - k.1 * TS) * TS + r.x0 - k.0 * TS) as usize, (y - rect.y0) as usize * w + (r.x0 - rect.x0) as usize));
+            let same = match old {
+                Some(t) => spans.clone().all(|(d, s)| t[d..d + n] == data[s..s + n]),
+                None => spans.clone().all(|(_, s)| data[s..s + n].iter().all(|p| *p == def)),
+            };
+            if same {
+                return;
+            }
+            let t = Arc::make_mut(old.get_or_insert_with(|| Arc::new(vec![def; TLEN])));
+            for (d, s) in spans {
+                t[d..d + n].copy_from_slice(&data[s..s + n]);
+            }
+        };
+        if rect.len() > BIG { work.par_iter_mut().for_each(one) } else { work.iter_mut().for_each(one) }
+        self.tiles.extend(work.into_iter().filter_map(|(k, t)| t.map(|t| (k, t))));
     }
     pub fn from_vec(rect: IRect, data: &[P], default: P) -> Self {
         let mut m = Self::new(default);
@@ -210,7 +222,10 @@ impl<P: Pod + PartialEq + Send + Sync> TileMap<P> {
     /// Drops tiles that only contain the default value.
     pub fn trim(&mut self) {
         let d = self.default;
-        self.tiles.retain(|_, t| t.iter().any(|p| *p != d));
+        let gone: Vec<_> = self.tiles.par_iter().filter(|(_, t)| t.iter().all(|p| *p == d)).map(|(k, _)| *k).collect();
+        for k in gone {
+            self.tiles.remove(&k);
+        }
     }
 }
 

@@ -22,6 +22,17 @@ The result is a single executable. Press F1 in the app for all tools and shortcu
 - **Files**: `.hexa` projects, layered PSD, PNG, JPEG, WebP, BMP, TIFF, GIF, TGA; opens ICO
 - Undo history of 80 steps, autosave every 90 seconds with crash recovery, pen pressure
 
+## Graphics card
+The window, layer blending, adjustments and filters run on the graphics card through Vulkan, DirectX 12 or Metal.
+HexaPhoto picks the fastest card by itself; View > Graphics shows the choice and changes it.
+
+- The processor still handles small updates such as brush strokes, medians with a radius above 8, and anything the
+  card can't do or has no memory for. Built-in graphics chips also leave a few heavy filters to the processor.
+- If a graphics driver crashes during start-up, the next start switches to OpenGL without GPU processing (macOS: Metal without it).
+- The website draws with WebGL and runs layers and filters on the processor.
+- `cargo test --release --test gpu speed -- --ignored --nocapture` compares speeds. Set `HEXAPHOTO_API` to `vulkan`,
+  `dx12` or `metal`, and `HEXAPHOTO_GPU` to part of a card's name, to choose what it measures.
+
 ## Known limits
 
 - 8 bits per channel, RGB. 16-bit files are converted to 8-bit when opened.
@@ -34,8 +45,10 @@ The result is a single executable. Press F1 in the app for all tools and shortcu
 ## Code
 
 - `src/engine`: image engine with no UI dependency (tiles, compositing, painting, filters, files)
-- `src/ui`: desktop interface built on egui
-- `tests/engine.rs`, `tests/ui.rs`: `cargo test` runs both; the UI tests drive the real app off-screen
+- `src/engine/gpu`: the same compositing and filters as shaders; the processor code defines the correct result
+- `src/ui`: interface built on egui
+- `tests/engine.rs`, `tests/ui.rs`, `tests/gpu.rs`: `cargo test` runs all three; the UI tests drive the real app off-screen, and
+  the GPU tests compare the card's results with the processor's
 
 Preferences and recovery files live in `%LOCALAPPDATA%\HexaPhoto` on Windows,
 `~/.local/share/hexaphoto` on Linux and `~/Library/Application Support/HexaPhoto` on macOS.

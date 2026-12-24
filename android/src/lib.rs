@@ -9,8 +9,10 @@ use jni::{JNIEnv, objects::{JByteArray, JObject, JString}, sys::{jint, jlong}};
 fn android_main(app: AndroidApp) {
     platform::init(app.vm_as_ptr(), app.activity_as_ptr());
     let dir = app.internal_data_path();
-    let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
-    let _ = eframe::run_native("HexaPhoto", options, Box::new(move |cc| Ok(Box::new(ui::App::new(&cc.egui_ctx, dir, vec![])))));
+    let plan = ui::graphics::plan(dir.as_deref());
+    let mut options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
+    plan.apply(&mut options);
+    let _ = eframe::run_native("HexaPhoto", options, Box::new(move |cc| Ok(Box::new(plan.launch(cc, dir, vec![])))));
 }
 fn text(env: &mut JNIEnv, s: &JString) -> Option<String> { if s.is_null() { None } else { env.get_string(s).ok().map(Into::into) } }
 

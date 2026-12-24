@@ -90,7 +90,7 @@ pub fn blend(mode: BlendMode, b: [f32; 3], s: [f32; 3]) -> [f32; 3] {
         VividLight => f(|b, s| if s <= 0.5 { burn(b, 2.0 * s) } else { dodge(b, 2.0 * s - 1.0) }),
         LinearLight => f(|b, s| (b + 2.0 * s - 1.0).clamp(0.0, 1.0)),
         PinLight => f(|b, s| if s <= 0.5 { b.min(2.0 * s) } else { b.max(2.0 * s - 1.0) }),
-        HardMix => f(|b, s| if b + s >= 1.0 { 1.0 } else { 0.0 }),
+        HardMix => f(|b, s| if b + s >= 0.99999 { 1.0 } else { 0.0 }),
         Difference => f(|b, s| (b - s).abs()),
         Exclusion => f(|b, s| b + s - 2.0 * b * s),
         Subtract => f(|b, s| (b - s).max(0.0)),

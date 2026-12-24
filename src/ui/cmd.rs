@@ -30,5 +30,5 @@ cmds! {
     SelAll "Select all" (C, A), SelNone "Deselect" (C, D), SelInv "Invert selection" (CS, I), SelLayer "Select layer content", SelRange "Color range…",
     SelFeather "Feather…" (CS, F), SelGrow "Expand…", SelShrink "Contract…", SelBorder "Border…", SelSmooth "Smooth…", SelMask "Selection to mask",
     ZoomIn "Zoom in" (C, Equals), ZoomOut "Zoom out" (C, Minus), Fit "Fit on screen" (C, Num0), Actual "Actual pixels" (C, Num1), Grid "Show grid" (C, Quote), Panels "Show panels" (N, Tab),
-    LastFilter "Repeat last filter" (CA, F), SwapColors "Swap colors" (N, X), ResetColors "Default colors" (N, D), Help "Shortcuts and help" (N, F1),
+    LastFilter "Repeat last filter" (CA, F), SwapColors "Swap colors" (N, X), ResetColors "Default colors" (N, D), Graphics "Graphics…", Help "Shortcuts and help" (N, F1),
 }

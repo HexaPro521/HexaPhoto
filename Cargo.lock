@@ -1732,6 +1732,7 @@ dependencies = [
  "fontdb",
  "image",
  "jni 0.21.1",
+ "pollster",
  "rayon",
  "rfd",
  "rmp-serde",
@@ -1739,6 +1740,7 @@ dependencies = [
  "serde_bytes",
  "tiny-skia 0.12.0",
  "wasm-bindgen",
+ "wgpu",
  "winit",
 ]
 

@@ -47,6 +47,9 @@ fn cmd(h: &mut Harness<App>, c: Cmd) { let x = h.ctx.clone(); h.state_mut().run(
 fn shot(h: &mut Harness<App>, name: &str) {
     let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("shots");
     std::fs::create_dir_all(&d).unwrap();
+    // Windows' software renderer crashes when several tests draw at once.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     h.render().unwrap().save(d.join(format!("{name}.png"))).unwrap();
 }
 fn ds<'a>(h: &'a Harness<App>) -> &'a DocState { &h.state().docs[h.state().cur] }
@@ -296,8 +299,12 @@ fn phone_layout_and_finger_painting() {
 fn phones_show_messages() {
     let mut h = phone(400.0, 800.0);
     let text = "Could not read the file: app.hexaphoto has no access to content://media/external/images/media/145";
-    hexaphoto::platform::deliver(hexaphoto::platform::Incoming::Saved { token: 0, name: String::new(), uri: String::new(), error: Some(text.into()) });
-    h.run_steps(3);
+    // The inbox belongs to the whole process, so an app in another test may take the message first.
+    for _ in 0..200 {
+        hexaphoto::platform::deliver(hexaphoto::platform::Incoming::Saved { token: 0, name: String::new(), uri: String::new(), error: Some(text.into()) });
+        h.run_steps(3);
+        if h.query_by_label(text).is_some() { break }
+    }
     let r = h.get_by_label(text).rect();
     assert!(r.left() >= 0.0 && r.right() <= 400.0, "{r:?}");
     shot(&mut h, "phone-message");
@@ -342,4 +349,28 @@ fn pinch_zooms_without_painting() {
     assert!(!ds(&h).modified());
     let s = scene();
     assert_eq!(ds(&h).pixel(380, 300).unwrap(), s.layers[0].pixels().get(380, 300));
+}
+#[test]
+fn graphics_settings_are_saved() {
+    let mut h = app();
+    assert!(h.state().prefs.gpu);
+    cmd(&mut h, Cmd::Graphics);
+    shot(&mut h, "graphics");
+    h.get_by_label("Use the graphics card for layers and filters").click();
+    h.run_steps(2);
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    assert!(h.state().dialog.is_none() && !h.state().prefs.gpu);
+}
+#[test]
+fn a_crash_during_graphics_start_leads_to_safe_mode_once() {
+    use hexaphoto::ui::graphics::plan;
+    let dir = std::env::temp_dir().join(format!("hexaphoto-gfx-{}", std::process::id()));
+    let marker = dir.join("graphics.starting");
+    let running = plan(Some(&dir));
+    assert!(!running.safe() && marker.exists());
+    assert!(!plan(Some(&dir)).safe(), "a second window is not a crash");
+    drop(running); // the process ended without reporting success
+    assert!(plan(Some(&dir)).safe());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

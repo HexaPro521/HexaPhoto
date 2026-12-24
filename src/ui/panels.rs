@@ -44,7 +44,7 @@ impl App {
                 self.items(ui, &[Some(LastFilter), None]);
                 ui.add_enabled_ui(has, |ui| for (cat, fs) in Filter::MENU { ui.menu_button(*cat, |ui| for f in *fs { if ui.button(f.name()).clicked() { ui.close(); self.open_filter(LiveKind::filter(*f)) } }); });
             });
-            ui.menu_button("View", |ui| self.items(ui, &[Some(ZoomIn), Some(ZoomOut), Some(Fit), Some(Actual), None, Some(Grid), Some(Panels)]));
+            ui.menu_button("View", |ui| { self.items(ui, &[Some(ZoomIn), Some(ZoomOut), Some(Fit), Some(Actual), None, Some(Grid), Some(Panels)]); if !crate::platform::WEB { self.items(ui, &[None, Some(Graphics)]) } });
             ui.menu_button("Help", |ui| self.items(ui, &[Some(Help)]));
         })));
     }

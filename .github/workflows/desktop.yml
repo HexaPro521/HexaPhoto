@@ -13,6 +13,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
+  # Fail instead of skipping when the GPU code can't be tested.
+  HEXAPHOTO_NEED_GPU: 1
 jobs:
   linux:
     runs-on: ubuntu-latest

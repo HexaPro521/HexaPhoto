@@ -85,11 +85,25 @@ fn box_rows<const C: usize>(s: &[[f32; C]], w: usize, r: usize) -> Vec<[f32; C]>
     });
     o
 }
-fn kernel_rows<const C: usize>(s: &[[f32; C]], w: usize, sigma: f32) -> Vec<[f32; C]> {
+/// Normalised Gaussian weights from -r to r.
+pub fn kernel(sigma: f32) -> Vec<f32> {
     let r = (sigma * 3.0).ceil().max(1.0) as i64;
     let mut k: Vec<f32> = (-r..=r).map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp()).collect();
     let t: f32 = k.iter().sum();
     k.iter_mut().for_each(|v| *v /= t);
+    k
+}
+/// Three box passes whose variances add up to sigma^2.
+pub fn box_radii(sigma: f32) -> [usize; 3] {
+    let ideal = (4.0 * sigma * sigma + 1.0).sqrt();
+    let r = ((ideal - 1.0) / 2.0) as usize;
+    let var = |r: usize| ((2 * r + 1).pow(2) - 1) as f32 / 12.0;
+    let up = ((sigma * sigma - 3.0 * var(r)) / (var(r + 1) - var(r))).round().clamp(0.0, 3.0) as usize;
+    std::array::from_fn(|i| r + (up > i) as usize)
+}
+fn kernel_rows<const C: usize>(s: &[[f32; C]], w: usize, sigma: f32) -> Vec<[f32; C]> {
+    let k = kernel(sigma);
+    let r = (k.len() / 2) as i64;
     let mut o = vec![[0.0; C]; s.len()];
     o.par_chunks_mut(w).zip(s.par_chunks(w)).for_each(|(o, s)| {
         for x in 0..w as i64 {
@@ -114,14 +128,8 @@ where
         if sigma < 6.0 {
             return kernel_rows(s, w, sigma);
         }
-        // Three box passes whose variances add up to sigma^2.
-        let ideal = (4.0 * sigma * sigma + 1.0).sqrt();
-        let r = ((ideal - 1.0) / 2.0) as usize;
-        let var = |r: usize| ((2 * r + 1).pow(2) - 1) as f32 / 12.0;
-        let up = ((sigma * sigma - 3.0 * var(r)) / (var(r + 1) - var(r))).round().clamp(0.0, 3.0) as usize;
-        let mut o = box_rows(s, w, r + (up > 0) as usize);
-        o = box_rows(&o, w, r + (up > 1) as usize);
-        box_rows(&o, w, r + (up > 2) as usize)
+        let r = box_radii(sigma);
+        box_rows(&box_rows(&box_rows(s, w, r[0]), w, r[1]), w, r[2])
     };
     let t = transpose(&rows(s, w), w, h);
     transpose(&rows(&t, h), h, w)
@@ -466,8 +474,18 @@ impl Filter {
     }
 }
 
+/// Runs a filter on the graphics card when possible.
+pub fn apply_filter(src: &Pixels, ox: i32, oy: i32, canvas: IRect, sel: Option<&Mask>, lock_alpha: bool, f: Filter, p: &[f32]) -> Pixels {
+    apply_with(src, ox, oy, canvas, f.reach(p), f == Filter::Clouds, sel, lock_alpha, |r| super::gpu::filter(f, p, src, r), |b| f.run(p, b))
+}
+pub fn apply_adjust(src: &Pixels, ox: i32, oy: i32, canvas: IRect, sel: Option<&Mask>, lock_alpha: bool, c: &super::adjust::Compiled) -> Pixels {
+    apply_with(src, ox, oy, canvas, 0, false, sel, lock_alpha, |r| super::gpu::adjust(c, src, r), |b| b.map_color(|_, _, v| c.apply(v)))
+}
 /// Applies `f` to a layer's pixels within the canvas, honouring selection and offset.
 pub fn apply(src: &Pixels, ox: i32, oy: i32, canvas: IRect, reach: i32, fills: bool, sel: Option<&Mask>, lock_alpha: bool, f: impl Fn(&Buf) -> Buf) -> Pixels {
+    apply_with(src, ox, oy, canvas, reach, fills, sel, lock_alpha, |_| None, f)
+}
+fn apply_with(src: &Pixels, ox: i32, oy: i32, canvas: IRect, reach: i32, fills: bool, sel: Option<&Mask>, lock_alpha: bool, fast: impl Fn(IRect) -> Option<Vec<[u8; 4]>>, f: impl Fn(&Buf) -> Buf) -> Pixels {
     let mut r = if fills { canvas } else { src.content_bounds().shift(ox, oy).grow(reach).intersect(&canvas) };
     if let (Some(m), true) = (sel, fills) {
         r = r.intersect(&m.bounds());
@@ -476,8 +494,15 @@ pub fn apply(src: &Pixels, ox: i32, oy: i32, canvas: IRect, reach: i32, fills: b
         return src.clone();
     }
     let lr = r.shift(-ox, -oy);
+    let quick = fast(lr);
+    if let (Some(v), None, false) = (&quick, sel, lock_alpha) {
+        let mut out = src.clone();
+        out.write(lr, v);
+        out.trim();
+        return out;
+    }
     let before = Buf::from_map(src, lr);
-    let mut after = f(&before);
+    let mut after = match quick { Some(v) => Buf { rect: lr, data: v.into_par_iter().map(premul).collect() }, None => f(&before) };
     let w = r.w() as usize;
     after.data.par_iter_mut().zip(&before.data).enumerate().for_each(|(i, (a, b))| {
         if lock_alpha {

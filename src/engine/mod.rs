@@ -5,6 +5,8 @@ pub mod compose;
 pub mod doc;
 pub mod filters;
 pub mod fx;
+#[cfg_attr(target_arch = "wasm32", path = "gpu/none.rs")]
+pub mod gpu;
 pub mod heal;
 pub mod io;
 pub mod paint;
