@@ -41,6 +41,9 @@ static ON: AtomicBool = AtomicBool::new(false);
 static GPU: OnceLock<Option<Gpu>> = OnceLock::new();
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 
+/// The Android emulator's Vulkan driver crashes on any work.
+pub fn emulated() -> bool { ["/dev/goldfish_pipe", "/vendor/lib64/hw/vulkan.ranchu.so"].iter().any(|p| std::path::Path::new(p).exists()) }
+
 /// Turns GPU processing on or off. The first use connects to the card in the background;
 /// the CPU does the work until it is ready. `done` runs once connecting has ended.
 pub fn configure(api: Api, on: bool, done: impl FnOnce() + Send + 'static) {
@@ -102,6 +105,7 @@ const BACK: wgpu::BufferUsages = wgpu::BufferUsages::MAP_READ.union(wgpu::Buffer
 
 impl Gpu {
     fn new(api: Api, software: bool) -> Option<Self> {
+        if cfg!(target_os = "android") && emulated() { return None }
         let mut d = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
         d.backends = wgpu::Backends::VULKAN | wgpu::Backends::DX12 | wgpu::Backends::METAL;
         let all = pollster::block_on(wgpu::Instance::new(d).enumerate_adapters(wgpu::Backends::all()));
@@ -131,9 +135,22 @@ impl Gpu {
             budget: cap.min(limits.max_buffer_size).min(limits.max_storage_buffer_binding_size as u64), work: if discrete { 3_000_000_000 } else { 300_000_000 },
             device, queue, info, layout, pipes: Default::default(), pool: Default::default(), spare: Default::default(), source: Default::default(), lost, all,
         };
-        // Compile the compositor now so the first redraw doesn't wait for it.
-        g.guarded(|| { g.pipe("compose"); Some(()) })?;
-        Some(g)
+        g.self_test().then_some(g)
+    }
+    /// Runs a small job and checks the result, so a bad driver shows itself before an image is open.
+    /// It also compiles the compositor, which the first redraw would otherwise wait for.
+    fn self_test(&self) -> bool {
+        let r = IRect::new(0, 0, 300, 300);
+        let v: Vec<[u8; 4]> = (0..r.len()).map(|i| [i as u8, (i / 300) as u8, (i / 7) as u8, 255]).collect();
+        let src = TileMap::from_vec(r, &v, [0; 4]);
+        let c = Compiled::new(&super::adjust::Adjustment::new(super::adjust::AdjKind::Invert));
+        let mut p = Program::new(r);
+        p.plain(2);
+        p.map(&src, 0, 0);
+        p.adjust(&c, BlendMode::Normal, 1.0);
+        let ok = self.run(p, r).is_some_and(|o| o.iter().zip(&v).all(|(a, b)| a[3] == 255 && (0..3).all(|i| a[i].abs_diff(255 - b[i]) <= 1)));
+        if !ok { eprintln!("graphics: {} failed its self-test", self.info.name) }
+        ok
     }
     /// Runs `f`, turning any graphics error into `None`.
     fn guarded<T>(&self, f: impl FnOnce() -> Option<T>) -> Option<T> {

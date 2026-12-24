@@ -58,8 +58,7 @@ impl Plan {
 /// Whether the driver offers what the window needs.
 fn capable(a: &Adapter) -> bool { a.get_info().backend == Backend::Gl || Limits::default().check_limits(&a.limits()) }
 fn vulkan_works() -> bool {
-    // The Android emulator's Vulkan driver crashes when it draws a window.
-    if Path::new("/dev/goldfish_pipe").exists() || Path::new("/vendor/lib64/hw/vulkan.ranchu.so").exists() { return false }
+    if gpu::emulated() { return false }
     let mut d = InstanceDescriptor::new_without_display_handle();
     d.backends = Backends::VULKAN;
     pollster::block_on(Instance::new(d).enumerate_adapters(Backends::VULKAN)).iter().any(|a| a.get_info().device_type != DeviceType::Cpu && capable(a))
