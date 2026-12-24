@@ -20,6 +20,10 @@ progress { width: 220px; accent-color: #f0a33c }
 <body>
 <canvas id="app"></canvas>
 <div id="load"><img src="icon.png" alt=""><div id="msg" role="status">Loading HexaPhoto…</div><progress id="bar" max="1"></progress></div>
-<script type="module" src="app.js"></script>
+<script>
+function missing(e) { document.getElementById('bar')?.remove(); document.getElementById('msg').textContent = `HexaPhoto could not start: ${e.getAttribute('src')} is missing. If you opened this from a zip file, extract the whole folder first.`; }
+</script>
+<script src="hexaphoto_web.js" onerror="missing(this)"></script>
+<script src="app.js" onerror="missing(this)"></script>
 </body>
 </html>

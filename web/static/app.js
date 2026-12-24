@@ -1,5 +1,7 @@
 // Page side of HexaPhoto: file pickers, downloads, preferences and crash recovery.
-import init, { start, deliver } from './hexaphoto_web.js';
+// These are plain scripts, not modules, because browsers refuse modules opened from disk.
+(() => {
+const { start, deliver } = wasm_bindgen;
 
 const OPEN = 0, RECOVER = 3;
 const bytesOf = async blob => new Uint8Array(await blob.arrayBuffer());
@@ -71,19 +73,29 @@ async function recover() {
 }
 
 const $ = id => document.getElementById(id);
-async function main() {
+// Pages opened from disk may not fetch files, so there the program comes from a script instead.
+async function fromDisk() {
+  await new Promise((ok, fail) => document.head.append(Object.assign(document.createElement('script'), { src: 'offline.js', onload: ok, onerror: () => fail(new Error('offline.js is missing. If you opened this from a zip file, extract the whole folder first')) })));
+  const packed = Uint8Array.from(atob(hexaOffline), c => c.charCodeAt(0));
+  delete globalThis.hexaOffline;
+  return new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+}
+async function download() {
   const r = await fetch('hexaphoto_web_bg.wasm');
   if (!r.ok) throw new Error(`the program file could not be downloaded (${r.status})`);
   const total = r.headers.get('Content-Encoding') ? 0 : +r.headers.get('Content-Length');
   let got = 0;
   const count = new TransformStream({ transform(c, out) { got += c.length; if (total) $('bar').value = got / total; out.enqueue(c); } });
-  const wasm = await new Response(r.body.pipeThrough(count)).arrayBuffer();
-  await init({ module_or_path: wasm });
-  await start($('app'));
+  return new Response(r.body.pipeThrough(count)).arrayBuffer();
+}
+async function main() {
+  const wasm = await (location.protocol === 'file:' ? fromDisk() : download());
+  await wasm_bindgen({ module_or_path: wasm });
+  await start($('app')).catch(e => { throw new Error(`${e?.message ?? e}. It needs a current browser with WebGL 2`); });
   $('load').remove();
   $('app').focus();
   if (navigator.locks) {
-    navigator.locks.request(`hexaphoto-${session}`, () => new Promise(() => {}));
+    quiet(navigator.locks.request(`hexaphoto-${session}`, () => new Promise(() => {})));
     await quiet(recover());
     // A tab that was just reloaded can hold its lock a moment longer.
     setTimeout(() => quiet(recover()), 4000);
@@ -92,5 +104,6 @@ async function main() {
 main().catch(e => {
   console.error(e);
   $('bar').remove();
-  $('msg').textContent = `HexaPhoto could not start: ${e?.message ?? e}. It needs a current browser with WebGL 2.`;
+  $('msg').textContent = `HexaPhoto could not start: ${e?.message ?? e}.`;
 });
+})();
