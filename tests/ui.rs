@@ -521,4 +521,14 @@ fn phones_have_a_frames_sheet() {
     assert_eq!(ds(&h).doc.anim.len(), 2);
     h.run_steps(4);
     shot(&mut h, "phone_frames");
+    // A finger near the lower edge of the button still reaches it, twice in a row.
+    for on in [true, false] {
+        let name = if on { "Play" } else { "Stop" };
+        let r2 = h.get_by_role_and_label(eframe::egui::Role::Button, name).rect();
+        let q = r2.center_bottom() - vec2(0.0, 3.0);
+        touch(&mut h, 0, eframe::egui::TouchPhase::Start, q); h.step();
+        touch(&mut h, 0, eframe::egui::TouchPhase::End, q);
+        h.run_steps(2);
+        assert_eq!(ds(&h).playing(), on);
+    }
 }

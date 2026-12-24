@@ -134,7 +134,9 @@ impl App {
             return;
         }
         let mut edit = None;
-        egui::ScrollArea::horizontal().id_salt("timeline-tools").show(ui, |ui| ui.horizontal(|ui| {
+        // On phones the scroll bar would cover the buttons and catch taps.
+        let bar = if self.compact { egui::scroll_area::ScrollBarVisibility::AlwaysHidden } else { egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded };
+        egui::ScrollArea::horizontal().id_salt("timeline-tools").scroll_bar_visibility(bar).show(ui, |ui| ui.horizontal(|ui| {
             for (l, c) in [(if playing { "Stop" } else { "Play" }, Cmd::Play), ("+ Copy", Cmd::FrameAdd), ("+ Drawing", Cmd::FrameDraw), ("In-between…", Cmd::FrameTween), ("Delete", Cmd::FrameDel)] {
                 let tip = match c { Cmd::FrameAdd => "New frame that starts as a copy of this one", Cmd::FrameDraw => "New frame with an empty layer to draw on", c => c.label() };
                 if ui.add_enabled(self.enabled(c), egui::Button::new(l).selected(c == Cmd::Play && playing)).on_hover_text(tip).clicked() { self.run(&ctx, c) }
