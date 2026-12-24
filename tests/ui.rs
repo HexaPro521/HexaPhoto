@@ -374,3 +374,15 @@ fn a_crash_during_graphics_start_leads_to_safe_mode_once() {
     assert!(plan(Some(&dir)).safe());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+#[test]
+fn graphics_window_fits_a_phone() {
+    let mut h = phone(400.0, 800.0);
+    h.state_mut().display = "Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4070 SUPER/PCIe/SSE2), OpenGL".into();
+    cmd(&mut h, Cmd::Graphics);
+    h.run_steps(3);
+    shot(&mut h, "phone-graphics");
+    for l in ["Window drawn by", "Use the graphics card for layers and filters", "OK", "Cancel"] {
+        let r = h.get_by_label(l).rect();
+        assert!(r.left() >= 0.0 && r.right() <= 400.0, "{l}: {r:?}");
+    }
+}

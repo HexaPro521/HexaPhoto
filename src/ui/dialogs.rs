@@ -236,8 +236,9 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::Graphics { api, gpu } => {
                 use crate::engine::gpu::{Api, status};
-                ui.set_max_width(440.0);
-                egui::Grid::new("graphics").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                let w = (ui.ctx().content_rect().width() - 40.0).min(440.0);
+                ui.set_max_width(w);
+                egui::Grid::new("graphics").num_columns(2).max_col_width(w - 150.0).spacing([12.0, 8.0]).show(ui, |ui| {
                     ui.label("Window drawn by"); ui.add(egui::Label::new(self.display.as_str()).wrap()); ui.end_row();
                     ui.label("Layers and filters"); ui.add(egui::Label::new(status()).wrap()); ui.end_row();
                     ui.label("Graphics system");
