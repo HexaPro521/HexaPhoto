@@ -177,7 +177,10 @@ impl App {
             ui.spacing_mut().item_spacing.x = 4.0;
             let ctx = ui.ctx().clone();
             for c in [Cmd::Undo, Cmd::Redo] { if ui.add_enabled(self.enabled(c), egui::Button::new(c.label()).min_size(vec2(52.0, 38.0))).clicked() { self.run(&ctx, c) } }
-            for (s, n) in [(Sheet::Layers, "Layers"), (Sheet::Color, "Color"), (Sheet::Properties, "Properties"), (Sheet::History, "History"), (Sheet::Frames, "Frames")] {
+            let mut sheets = [(Sheet::Layers, "Layers"), (Sheet::Color, "Color"), (Sheet::Properties, "Properties"), (Sheet::History, "History"), (Sheet::Frames, "Frames")];
+            // An animation needs its frames within reach.
+            if self.docs.get(self.cur).is_some_and(|s| !s.doc.anim.is_empty()) { sheets.rotate_right(1) }
+            for (s, n) in sheets {
                 let on = self.sheet == Some(s);
                 if ui.add_enabled(has || s == Sheet::Color, egui::Button::new(n).selected(on).min_size(vec2(56.0, 38.0))).clicked() { self.sheet = if on { None } else { Some(s) } }
             }

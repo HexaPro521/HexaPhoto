@@ -72,6 +72,8 @@ impl DocState {
             // A slow computer plays every frame late rather than skipping some.
             until = until.max(now - 0.02) + self.doc.anim.frames[frame].ms as f64 / 1000.0;
         }
+        // The timeline was laid out before this change, so let it catch up at once.
+        if self.play.as_ref().is_some_and(|p| p.frame != frame) { ctx.request_repaint() }
         let t = self.big(ctx, frame, n);
         self.play = Some(Play { rev: self.rev(), frame, until, left });
         ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.001)));
