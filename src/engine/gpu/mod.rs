@@ -347,6 +347,8 @@ impl Gpu {
                 ("median", 8 * sq(p[0]), &[])
             }
             Twirl => ("twirl", 8, &[]), Bulge => ("bulge", 8, &[]), Wave => ("wave", 8, &[]), Ripple => ("ripple", 8, &[]), LensDistort => ("lensdistort", 8, &[]), Polar => ("polar", 8, &[]),
+            // Some drivers stop a loop after 65535 steps, so larger cells go to the CPU.
+            Mosaic if p[0] > 255.0 => return None,
             Mosaic => ("mosaic", 2, &[]), Crystallize => ("crystallize", 20, &[]), Halftone => ("halftone", 4, &[p[0] / 3.0]),
             Emboss => { let (s, c) = p[0].to_radians().sin_cos(); (u.p[8], u.p[9]) = (c * p[1] / 2.0, -s * p[1] / 2.0); ("emboss", 10, &[]) }
             Edges => ("edges", 10, &[]), Oil => ("oil", 2 * sq(p[0]) + 80, &[]), Solarize => ("solarize", 2, &[]),

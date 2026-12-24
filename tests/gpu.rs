@@ -123,9 +123,10 @@ fn filters_match() {
         bad.extend(differ(f.name(), &g, &f.run(&p, &Buf::from_map(&src, r)).to_px(), if warps { 3 } else { 2 }, W as usize * H as usize / 200));
     }
     // Larger blurs use a different method.
-    for (f, p) in [(Filter::Gaussian, vec![60.0]), (Filter::Gaussian, vec![1.0]), (Filter::BoxBlur, vec![200.0]), (Filter::Lens, vec![40.0, 80.0]), (Filter::Dust, vec![2.0, 10.0]), (Filter::Mosaic, vec![299.0])] {
+    for (f, p) in [(Filter::Gaussian, vec![60.0]), (Filter::Gaussian, vec![1.0]), (Filter::BoxBlur, vec![200.0]), (Filter::Lens, vec![40.0, 80.0]), (Filter::Dust, vec![2.0, 10.0]), (Filter::Mosaic, vec![255.0])] {
         bad.extend(differ(&format!("{} {p:?}", f.name()), &gpu::filter(f, &p, &src, r).unwrap(), &f.run(&p, &Buf::from_map(&src, r)).to_px(), 2, 500));
     }
+    assert!(gpu::filter(Filter::Mosaic, &[299.0], &src, r).is_none(), "too many steps for some drivers");
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 #[test]
