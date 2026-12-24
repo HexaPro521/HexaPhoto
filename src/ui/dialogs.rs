@@ -55,6 +55,7 @@ impl Live {
         }
     }
     fn show(&self, app: &mut App, px: Pixels) {
+        if filters::OUT_OF_MEMORY.swap(false, std::sync::atomic::Ordering::Relaxed) { app.say("Not enough memory for this filter on an image this large") }
         let Some(s) = app.docs.iter_mut().find(|s| s.key == self.key) else { return };
         let Some(l) = s.doc.layer_mut(self.layer) else { return };
         if let (Some(m), Some(orig)) = (&mut l.mask, &self.on_mask) {

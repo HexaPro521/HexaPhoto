@@ -137,6 +137,7 @@ fn read_layers(r: &mut Rd, depth: usize, gray: bool) -> R<Vec<Layer>> {
     for _ in 0..n {
         let rect = r.rect()?;
         if rect.w() > MAX_DIM as i32 || rect.h() > MAX_DIM as i32 || rect.x0.unsigned_abs() > 1 << 20 || rect.y0.unsigned_abs() > 1 << 20 { return Err("Unsupported PSD layer size".into()) }
+        if !rect.is_empty() { super::io::check_size(rect.w() as u32, rect.h() as u32)? }
         let nc = r.u16()?;
         let ch = (0..nc).map(|_| Ok((r.u16()? as i16, r.u32()? as usize))).collect::<R<Vec<_>>>()?;
         r.take(4)?;
@@ -183,6 +184,7 @@ fn read_layers(r: &mut Rd, depth: usize, gray: bool) -> R<Vec<Layer>> {
             if id == -2 {
                 if let Some((mr, def, on)) = q.mask {
                     if mr.w() > MAX_DIM as i32 || mr.h() > MAX_DIM as i32 { return Err("Unsupported PSD mask size".into()) }
+                    if !mr.is_empty() { super::io::check_size(mr.w() as u32, mr.h() as u32)? }
                     let v = if mr.is_empty() { vec![] } else { planes(&mut d, mr.w() as usize, mr.h() as usize, 1, depth)? };
                     q.layer.mask = Some(LayerMask { map: TileMap::from_vec(if mr.is_empty() { IRect::EMPTY } else { mr }, &v, def), enabled: on });
                 }

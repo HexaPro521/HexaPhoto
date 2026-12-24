@@ -63,6 +63,7 @@ pub fn status() -> String {
     if !ON.load(Relaxed) { return "Off".into() }
     match GPU.get() {
         None => "Connecting…".into(),
+        Some(None) if crate::platform::cramped() => "Processor, to save memory on 32-bit Windows".into(),
         Some(None) => "No suitable graphics card; using the processor".into(),
         Some(Some(g)) if g.lost.load(Relaxed) => "The graphics driver stopped; using the processor".into(),
         Some(Some(g)) => format!("{}, {}", g.info.name, backend_name(g.info.backend)),
@@ -105,7 +106,7 @@ const BACK: wgpu::BufferUsages = wgpu::BufferUsages::MAP_READ.union(wgpu::Buffer
 
 impl Gpu {
     fn new(api: Api, software: bool) -> Option<Self> {
-        if cfg!(target_os = "android") && emulated() { return None }
+        if cfg!(target_os = "android") && emulated() || crate::platform::cramped() { return None }
         let mut d = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
         d.backends = wgpu::Backends::VULKAN | wgpu::Backends::DX12 | wgpu::Backends::METAL;
         let all = pollster::block_on(wgpu::Instance::new(d).enumerate_adapters(wgpu::Backends::all()));
@@ -130,7 +131,7 @@ impl Gpu {
         let ro = wgpu::BufferBindingType::Storage { read_only: true };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[entry(0, wgpu::BufferBindingType::Uniform), entry(1, ro), entry(2, ro), entry(3, ro), entry(4, wgpu::BufferBindingType::Storage { read_only: false })] });
         let discrete = info.device_type == wgpu::DeviceType::DiscreteGpu;
-        let cap = if discrete { 2 << 30 } else if cfg!(target_os = "android") { 384 << 20 } else { 1 << 30 };
+        let cap = if crate::platform::NARROW { 256 << 20 } else if discrete { 2 << 30 } else if cfg!(target_os = "android") { 384 << 20 } else { 1 << 30 };
         let g = Self {
             budget: cap.min(limits.max_buffer_size).min(limits.max_storage_buffer_binding_size as u64), work: if discrete { 3_000_000_000 } else { 300_000_000 },
             device, queue, info, layout, pipes: Default::default(), pool: Default::default(), spare: Default::default(), source: Default::default(), lost, all,

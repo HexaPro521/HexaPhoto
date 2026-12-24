@@ -8,7 +8,16 @@ artwork and is not affiliated with Adobe. It can read and write layered PSD file
     cargo build --release
     target\release\hexaphoto.exe [files...]
 
-The result is a single executable. Press F1 in the app for all tools and shortcuts.
+The result is a single executable that needs nothing installed. Press F1 in the app for all tools and shortcuts.
+
+### 32-bit devices
+- **Windows 10:** `cargo build --release --target i686-pc-windows-msvc`, after `rustup target add i686-pc-windows-msvc`.
+- **Linux:** `tools/build-linux.sh x86` for Intel and AMD, `tools/build-linux.sh arm32` for ARMv7, such as Raspberry Pi OS 32-bit.
+  Both need `cargo-zigbuild` and `zig`, and run on systems with glibc 2.31 or newer.
+- **Android:** the APK already includes 32-bit ARM.
+- **Limits:** images up to 25 megapixels and 256 MB of undo history, because a 32-bit program gets only 2 to 4 GB of memory.
+  On 32-bit Windows, which allows 2 GB, HexaPhoto draws with OpenGL and leaves layers and filters to the processor. Filters
+  that need the whole image at once, such as Twirl, may then report too little memory for the largest images.
 
 ## What it does
 
@@ -54,7 +63,7 @@ Preferences and recovery files live in `%LOCALAPPDATA%\HexaPhoto` on Windows,
 `~/.local/share/hexaphoto` on Linux and `~/Library/Application Support/HexaPhoto` on macOS.
 
 ## Linux and macOS
-- **Linux:** `tools/build-linux.sh` writes a `.deb` and a `.tar.gz` for 64-bit Intel and AMD PCs. The `.tar.gz` has an `install.sh` for other distributions.
+- **Linux:** `tools/build-linux.sh` writes a `.deb` and a `.tar.gz` for 64-bit Intel and AMD PCs (see above for 32-bit). The `.tar.gz` has an `install.sh` for other distributions.
 - **macOS 11 or newer:** `tools/build-macos.sh` writes a `.dmg` for Apple silicon and Intel. It isn't notarized by Apple, so the first launch needs System Settings > Privacy & Security > Open Anyway. Set `SIGN_IDENTITY` to sign with a Developer ID.
 - On a Mac, Cmd replaces Ctrl. Open images from inside the app or by dragging them onto its window; Finder's "Open With" is not supported.
 - The "Linux and macOS" GitHub workflow tests and packages both when run by hand, for a `v*` tag, or for a `build/...` branch.

@@ -347,7 +347,9 @@ fn encode_decode_in_memory_and_size_limit() {
         assert_eq!((r.w, r.h), (64, 48), "{e}");
         if !matches!(e, "jpg" | "gif") { assert_eq!(r.layers[0].pixels().get(40, 20), [160, 100, 90, 255], "{e}") }
     }
-    assert!(io::check_size(30000, 30000).is_ok() && io::check_size(30000, 30001).is_err());
+    let max = hexaphoto::platform::MAX_PIXELS;
+    let side = (max as f64).sqrt() as u32;
+    assert!(io::check_size(side, side).is_ok() && io::check_size(side, side + 1).is_err());
 }
 #[test]
 fn history_budget_keeps_recent_steps() {
@@ -357,4 +359,40 @@ fn history_budget_keeps_recent_steps() {
     assert_eq!(s.hist.len(), 6);
     s.trim_history(2 << 20); // each step holds 1 MiB of its own
     assert_eq!(s.hist.len(), 2);
+}
+#[test]
+fn strips_match_whole_image() {
+    let d = photo(500, 700);
+    let px = d.layers[0].pixels();
+    let sel = Mask::ellipse(500, 700, 40.0, 50.0, 460.0, 640.0);
+    let mut n = 0;
+    for f in Filter::MENU.iter().flat_map(|m| m.1) {
+        let p = params::defaults(f.params());
+        if f.sees(&p).is_none() { continue }
+        n += 1;
+        for sel in [None, Some(&sel)] {
+            let (a, b) = (apply_in_strips(px, d.rect(), sel, *f, &p, usize::MAX).read(d.rect()), apply_in_strips(px, d.rect(), sel, *f, &p, 60_000).read(d.rect()));
+            let off = a.iter().zip(&b).filter(|(a, b)| !near(**a, **b, 1)).count();
+            assert!(off == 0, "{}: {off} pixels differ", f.name());
+        }
+    }
+    assert!(n >= 14, "{n}");
+}
+/// Heaviest work a 32-bit program must survive, even with 2 GB of memory:
+/// cargo test --release --target i686-pc-windows-msvc --test engine large_photo -- --ignored --nocapture
+#[test]
+#[ignore]
+fn large_photo_filters_fit_in_memory() {
+    let mut d = photo(6000, 4000);
+    d.insert(Layer::raster("top", d.layers[0].pixels().clone()));
+    let px = d.layers[0].pixels().clone();
+    let sel = Mask::ellipse(6000, 4000, 100.0, 100.0, 5900.0, 3900.0);
+    for f in Filter::MENU.iter().flat_map(|m| m.1).copied().filter(|f| !matches!(f, Filter::Surface | Filter::Oil | Filter::Zoom | Filter::Spin)) {
+        let _ = apply_filter(&px, 0, 0, d.rect(), Some(&sel), false, f, &params::defaults(f.params()));
+        if OUT_OF_MEMORY.swap(false, std::sync::atomic::Ordering::Relaxed) { println!("skipped, no room: {}", f.name()); assert!(f.sees(&params::defaults(f.params())).is_none()) }
+    }
+    let _ = apply_adjust(&px, 0, 0, d.rect(), Some(&sel), false, &Compiled::new(&Adjustment::new(AdjKind::HueSaturation)));
+    d.prepare();
+    let _ = composite(&d, d.rect());
+    println!("done");
 }

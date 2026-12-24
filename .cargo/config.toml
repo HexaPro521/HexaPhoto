@@ -1,0 +1,3 @@
+# Include Microsoft's C runtime, so the Windows app runs without installing anything.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

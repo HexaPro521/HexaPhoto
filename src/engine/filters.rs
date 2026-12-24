@@ -172,6 +172,16 @@ impl Filter {
             _ => 0.0,
         }) as i32 + 1
     }
+    /// How far away a pixel can affect the result, or `None` if position within the whole image matters.
+    pub fn sees(self, p: &[f32]) -> Option<i32> {
+        use Filter::*;
+        let blur = |sigma: f32| sigma * 3.0 + 4.0;
+        Some(match self {
+            Gaussian | HighPass => blur(p[0]), Unsharp | Clarity | Bloom => blur(p[1]), ShadowsHighlights => blur(p[2]),
+            BoxBlur | Lens | Surface | Median | Dust | Oil => p[0] + 1.0, Motion => p[1] / 2.0 + 2.0, Emboss => p[1] / 2.0 + 2.0, Edges => 2.0, Solarize => 0.0,
+            _ => return None,
+        } as i32)
+    }
     pub fn run(self, p: &[f32], s: &Buf) -> Buf {
         use Filter::*;
         let (w, h) = (s.w(), s.h());
@@ -476,16 +486,23 @@ impl Filter {
 
 /// Runs a filter on the graphics card when possible.
 pub fn apply_filter(src: &Pixels, ox: i32, oy: i32, canvas: IRect, sel: Option<&Mask>, lock_alpha: bool, f: Filter, p: &[f32]) -> Pixels {
-    apply_with(src, ox, oy, canvas, f.reach(p), f == Filter::Clouds, sel, lock_alpha, |r| super::gpu::filter(f, p, src, r), |b| f.run(p, b))
+    apply_with(src, ox, oy, canvas, f.reach(p), f == Filter::Clouds, sel, lock_alpha, f.sees(p), STRIP, |r| super::gpu::filter(f, p, src, r), |b| f.run(p, b))
 }
 pub fn apply_adjust(src: &Pixels, ox: i32, oy: i32, canvas: IRect, sel: Option<&Mask>, lock_alpha: bool, c: &super::adjust::Compiled) -> Pixels {
-    apply_with(src, ox, oy, canvas, 0, false, sel, lock_alpha, |r| super::gpu::adjust(c, src, r), |b| b.map_color(|_, _, v| c.apply(v)))
+    apply_with(src, ox, oy, canvas, 0, false, sel, lock_alpha, Some(0), STRIP, |r| super::gpu::adjust(c, src, r), |b| b.map_color(|_, _, v| c.apply(v)))
 }
 /// Applies `f` to a layer's pixels within the canvas, honouring selection and offset.
 pub fn apply(src: &Pixels, ox: i32, oy: i32, canvas: IRect, reach: i32, fills: bool, sel: Option<&Mask>, lock_alpha: bool, f: impl Fn(&Buf) -> Buf) -> Pixels {
-    apply_with(src, ox, oy, canvas, reach, fills, sel, lock_alpha, |_| None, f)
+    apply_with(src, ox, oy, canvas, reach, fills, sel, lock_alpha, None, usize::MAX, |_| None, f)
 }
-fn apply_with(src: &Pixels, ox: i32, oy: i32, canvas: IRect, reach: i32, fills: bool, sel: Option<&Mask>, lock_alpha: bool, fast: impl Fn(IRect) -> Option<Vec<[u8; 4]>>, f: impl Fn(&Buf) -> Buf) -> Pixels {
+/// `apply_filter` on the CPU in strips of about `strip` pixels.
+pub fn apply_in_strips(src: &Pixels, canvas: IRect, sel: Option<&Mask>, f: Filter, p: &[f32], strip: usize) -> Pixels {
+    apply_with(src, 0, 0, canvas, f.reach(p), false, sel, false, f.sees(p), strip, |_| None, |b| f.run(p, b))
+}
+/// Working buffers take 16 bytes a pixel, so 32-bit programs process large images in strips of this many pixels.
+const STRIP: usize = if crate::platform::NARROW { 3_000_000 } else { usize::MAX };
+
+fn apply_with(src: &Pixels, ox: i32, oy: i32, canvas: IRect, reach: i32, fills: bool, sel: Option<&Mask>, lock_alpha: bool, sees: Option<i32>, strip: usize, fast: impl Fn(IRect) -> Option<Vec<[u8; 4]>>, f: impl Fn(&Buf) -> Buf) -> Pixels {
     let mut r = if fills { canvas } else { src.content_bounds().shift(ox, oy).grow(reach).intersect(&canvas) };
     if let (Some(m), true) = (sel, fills) {
         r = r.intersect(&m.bounds());
@@ -501,20 +518,53 @@ fn apply_with(src: &Pixels, ox: i32, oy: i32, canvas: IRect, reach: i32, fills: 
         out.trim();
         return out;
     }
-    let before = Buf::from_map(src, lr);
-    let mut after = match quick { Some(v) => Buf { rect: lr, data: v.into_par_iter().map(premul).collect() }, None => f(&before) };
-    let w = r.w() as usize;
-    after.data.par_iter_mut().zip(&before.data).enumerate().for_each(|(i, (a, b))| {
-        if lock_alpha {
-            let s = straight(*a);
-            *a = [s[0] * b[3], s[1] * b[3], s[2] * b[3], b[3]];
+    let w = lr.w() as usize;
+    let sees = if quick.is_some() { Some(0) } else { sees };
+    let rows = match sees {
+        Some(m) if lr.len() > strip => ((strip / w) as i32 - 2 * m).max(64),
+        _ => {
+            if lr.len() > strip && !has_room(lr.len()) {
+                OUT_OF_MEMORY.store(true, std::sync::atomic::Ordering::Relaxed);
+                return src.clone();
+            }
+            lr.h()
         }
-        if let Some(m) = sel {
-            *a = lerp4(*b, *a, m.get(r.x0 + (i % w) as i32, r.y0 + (i / w) as i32) as f32 / 255.0);
-        }
-    });
+    };
     let mut out = src.clone();
-    out.write(lr, &after.to_px());
+    for y0 in (lr.y0..lr.y1).step_by(rows as usize) {
+        let part = IRect::new(lr.x0, y0, lr.x1, (y0 + rows).min(lr.y1));
+        let around = if rows == lr.h() { part } else { part.grow(sees.unwrap_or(0)).intersect(&lr) };
+        let mut before = Buf::from_map(src, around);
+        let mut after = match &quick {
+            Some(v) => { let at = (y0 - lr.y0) as usize * w; Buf { rect: part, data: v[at..at + part.len()].par_iter().map(|p| premul(*p)).collect() } }
+            None => f(&before),
+        };
+        if around != part {
+            let skip = (y0 - around.y0) as usize * w;
+            for b in [&mut before, &mut after] {
+                b.data.copy_within(skip..skip + part.len(), 0);
+                b.data.truncate(part.len());
+                b.rect = part;
+            }
+        }
+        after.data.par_iter_mut().zip(&before.data).enumerate().for_each(|(i, (a, b))| {
+            if lock_alpha {
+                let s = straight(*a);
+                *a = [s[0] * b[3], s[1] * b[3], s[2] * b[3], b[3]];
+            }
+            if let Some(m) = sel {
+                *a = lerp4(*b, *a, m.get(part.x0 + ox + (i % w) as i32, part.y0 + oy + (i / w) as i32) as f32 / 255.0);
+            }
+        });
+        out.write(part, &after.to_px());
+    }
     out.trim();
     out
+}
+/// Set when a filter was skipped because its buffers did not fit; the interface reports and clears it.
+pub static OUT_OF_MEMORY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether a whole-image filter has room for its buffers. Finding out the hard way would end the program.
+fn has_room(pixels: usize) -> bool {
+    let held: Vec<_> = (0..4).map_while(|_| { let mut v: Vec<[f32; 4]> = vec![]; v.try_reserve_exact(pixels).ok().map(|_| v) }).collect();
+    held.len() == 4
 }

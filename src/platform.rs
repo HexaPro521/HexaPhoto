@@ -7,10 +7,27 @@ pub const WEB: bool = cfg!(target_arch = "wasm32");
 pub const ANDROID: bool = cfg!(target_os = "android");
 /// Windows, macOS and Linux have paths and blocking dialogs.
 pub const DESKTOP: bool = !WEB && !ANDROID;
+/// 32-bit Windows, Linux and Android give a program only 2 to 4 GB of memory.
+pub const NARROW: bool = !WEB && cfg!(target_pointer_width = "32");
+/// Whether the system limits this program to 2 GB, as 32-bit Windows does. Graphics drivers alone fill much of that.
+pub fn cramped() -> bool {
+    #[cfg(all(windows, target_pointer_width = "32"))]
+    {
+        #[repr(C)]
+        struct Status { len: u32, load: u32, sizes: [u64; 7] }
+        #[link(name = "kernel32")]
+        unsafe extern "system" { fn GlobalMemoryStatusEx(s: *mut Status) -> i32; }
+        let mut s = Status { len: size_of::<Status>() as u32, load: 0, sizes: [0; 7] };
+        // The fifth size is this program's total address space.
+        return unsafe { GlobalMemoryStatusEx(&mut s) } != 0 && s.sizes[4] < 3 << 30;
+    }
+    #[allow(unreachable_code)]
+    false
+}
 /// Bytes that undo history may hold beyond the open image.
-pub const HISTORY_BYTES: u64 = if DESKTOP { 6 << 30 } else { 700 << 20 };
+pub const HISTORY_BYTES: u64 = if NARROW { 256 << 20 } else if DESKTOP { 6 << 30 } else { 700 << 20 };
 /// Largest canvas area in pixels.
-pub const MAX_PIXELS: u64 = if DESKTOP { 900_000_000 } else { 50_000_000 };
+pub const MAX_PIXELS: u64 = if NARROW { 25_000_000 } else if DESKTOP { 900_000_000 } else { 50_000_000 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]

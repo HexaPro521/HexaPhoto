@@ -33,6 +33,16 @@ impl Plan {
         let mut s = WgpuSetupCreateNew::without_display_handle();
         // Android lets only one graphics system use a window, so decide before one claims it.
         if api == Api::OpenGl || cfg!(target_os = "android") && !vulkan_works() { s.instance_descriptor.backends = Backends::GL } else if cfg!(target_os = "android") { s.instance_descriptor.backends = Backends::VULKAN }
+        if crate::platform::cramped() {
+            // Each graphics system and thread takes a large share of 2 GB. OpenGL takes the least.
+            let _ = rayon::ThreadPoolBuilder::new().num_threads(4).build_global();
+            match api {
+                Api::Vulkan => s.instance_descriptor.backends = Backends::VULKAN,
+                Api::Dx12 => s.instance_descriptor.backends = Backends::DX12,
+                _ if works(Backends::GL) => s.instance_descriptor.backends = Backends::GL,
+                _ => {}
+            }
+        }
         s.native_adapter_selector = Some(Arc::new(move |all, surface| {
             all.iter().filter(|a| capable(a) && surface.is_none_or(|s| a.is_surface_supported(s))).max_by_key(|a| gpu::rank(&a.get_info(), api)).cloned().ok_or_else(|| "No graphics driver can show a window".into())
         }));
@@ -57,11 +67,11 @@ impl Plan {
 }
 /// Whether the driver offers what the window needs.
 fn capable(a: &Adapter) -> bool { a.get_info().backend == Backend::Gl || Limits::default().check_limits(&a.limits()) }
-fn vulkan_works() -> bool {
-    if gpu::emulated() { return false }
+fn vulkan_works() -> bool { !gpu::emulated() && works(Backends::VULKAN) }
+fn works(system: Backends) -> bool {
     let mut d = InstanceDescriptor::new_without_display_handle();
-    d.backends = Backends::VULKAN;
-    pollster::block_on(Instance::new(d).enumerate_adapters(Backends::VULKAN)).iter().any(|a| a.get_info().device_type != DeviceType::Cpu && capable(a))
+    d.backends = system;
+    pollster::block_on(Instance::new(d).enumerate_adapters(system)).iter().any(|a| a.get_info().device_type != DeviceType::Cpu && capable(a))
 }
 impl Startup {
     /// Counts drawn frames; true once graphics have proved to work and the marker is gone.
