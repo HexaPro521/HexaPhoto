@@ -122,7 +122,15 @@ pub struct App {
     keyboard: bool,
     pub ppp: f32,
 }
-pub fn default_data_dir() -> Option<PathBuf> { std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("HexaPhoto")) }
+/// Where preferences and recovery files live.
+pub fn default_data_dir() -> Option<PathBuf> {
+    let var = |n: &str| std::env::var_os(n).map(PathBuf::from).filter(|p| p.is_absolute());
+    if cfg!(windows) { var("LOCALAPPDATA").map(|d| d.join("HexaPhoto")) }
+    else if cfg!(target_os = "macos") { var("HOME").map(|d| d.join("Library/Application Support/HexaPhoto")) }
+    else { var("XDG_DATA_HOME").or_else(|| var("HOME").map(|d| d.join(".local/share"))).map(|d| d.join("hexaphoto")) }
+}
+/// Name of the main shortcut key on this computer.
+pub fn ctrl(ctx: &egui::Context) -> &'static str { if ctx.os().is_mac() { "Cmd" } else { "Ctrl" } }
 
 fn hash_px(d: &[u8]) -> u64 { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); d.hash(&mut h); h.finish() }
 
@@ -286,7 +294,13 @@ impl App {
     #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     fn ask_save(_: &str) -> Option<PathBuf> { None }
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    fn ask_save(name: &str) -> Option<PathBuf> { rfd::FileDialog::new().add_filter("HexaPhoto project", &["hexa"]).add_filter("Layered PSD", &["psd"]).add_filter("Flat image", &["png", "jpg", "webp", "bmp", "tiff", "gif", "tga"]).set_file_name(name).save_file() }
+    fn ask_save(name: &str) -> Option<PathBuf> {
+        // Linux dialogs don't add the extension, so suggest one and complete a bare name.
+        let name = if io::ext(Path::new(name)).is_empty() { format!("{name}.hexa") } else { name.into() };
+        let p = rfd::FileDialog::new().add_filter("HexaPhoto project", &["hexa"]).add_filter("Layered PSD", &["psd"]).add_filter("Flat image", &platform::exts(&["png", "jpg", "webp", "bmp", "tiff", "gif", "tga"])).set_file_name(name).save_file()?;
+        let full = p.with_extension("hexa");
+        Some(if io::ext(&p).is_empty() && !full.exists() { full } else { p })
+    }
     pub fn save_to(&mut self, i: usize, p: &Path, quality: u8, adopt: bool) -> bool {
         let Some(s) = self.docs.get_mut(i) else { return false };
         match io::save(&mut s.doc, p, quality) {
@@ -370,10 +384,18 @@ impl App {
         }
     }
     fn shutdown(&mut self) {
-        for d in &self.docs { self.drop_recovery(d.key) }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        platform::close_clipboard();
+        // The system can end the app without asking (Dock > Quit, logging out), so keep unsaved work then.
+        let mut kept = false;
+        for d in &self.docs {
+            if !self.allow_quit && d.modified() && let Some(f) = self.recovery_file(d.key) {
+                kept |= io::encode_native(&d.hist[d.idx].1).is_ok_and(|b| io::write_atomic(&f, &b).is_ok());
+            } else { self.drop_recovery(d.key) }
+        }
         let Some(dir) = &self.data_dir else { return };
         // Recovered originals are kept only until the session ends normally.
-        for e in std::fs::read_dir(dir.join("recovery")).into_iter().flatten().flatten() { if io::ext(&e.path()) == "recovered" { let _ = std::fs::remove_file(e.path()); } }
+        if !kept { for e in std::fs::read_dir(dir.join("recovery")).into_iter().flatten().flatten() { if io::ext(&e.path()) == "recovered" { let _ = std::fs::remove_file(e.path()); } } }
         let _ = std::fs::create_dir_all(dir);
         if let Ok(b) = rmp_serde::to_vec_named(&self.prefs) { let _ = io::write_atomic(&dir.join("prefs.bin"), &b); }
         if self.lock.take().is_some() { let _ = std::fs::remove_file(dir.join("recovery").join(format!("{}.lock", std::process::id()))); }
@@ -401,16 +423,16 @@ impl App {
         // Without a data folder (tests) the system clipboard is left alone.
         if self.data_dir.is_none() { self.clip = Some(Clip { hash: hash_px(bytes), w: b.w(), h: b.h(), px: map }); return true }
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-        let ok = arboard::Clipboard::new().and_then(|mut c| c.set_image(arboard::ImageData { width: b.w() as usize, height: b.h() as usize, bytes: bytes.into() })).is_ok();
+        let ok = platform::clipboard(|c| c.set_image(arboard::ImageData { width: b.w() as usize, height: b.h() as usize, bytes: bytes.into() })).is_some();
         #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         let ok = { platform::copy_image(b.w() as usize, b.h() as usize, bytes); true };
         self.clip = Some(Clip { hash: hash_px(bytes), px: map, w: b.w(), h: b.h() });
-        if !ok { self.say("Copied inside HexaPhoto only; the Windows clipboard was busy") }
+        if !ok { self.say("Copied inside HexaPhoto only; the system clipboard was busy") }
         true
     }
     pub fn paste(&mut self, img: Option<(usize, usize, Vec<u8>)>) {
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-        let img = img.or_else(|| if self.data_dir.is_none() { None } else { arboard::Clipboard::new().ok()?.get_image().ok().map(|i| (i.width, i.height, i.bytes.into_owned())) });
+        let img = img.or_else(|| if self.data_dir.is_none() { None } else { platform::clipboard(|c| c.get_image()).map(|i| (i.width, i.height, i.bytes.into_owned())) });
         let ours = self.clip.as_ref().filter(|c| img.as_ref().is_none_or(|i| hash_px(&i.2) == c.hash)).cloned();
         let (px, w, h, keep) = match (ours, img) {
             (Some(c), _) => (c.px, c.w, c.h, true),
@@ -494,7 +516,7 @@ impl App {
         match c {
             New => self.dialog = Some(Dialog::New { name: "Untitled".into(), w: 1920.0, h: 1080.0, dpi: 72.0, bg: 0 }),
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-            Open => for p in rfd::FileDialog::new().add_filter("Images and projects", io::OPEN_EXT).add_filter("All files", &["*"]).pick_files().unwrap_or_default() { self.open_path(&p) },
+            Open => for p in rfd::FileDialog::new().add_filter("Images and projects", &platform::exts(io::OPEN_EXT)).add_filter("All files", &["*"]).pick_files().unwrap_or_default() { self.open_path(&p) },
             #[cfg(any(target_arch = "wasm32", target_os = "android"))]
             Open => platform::pick(Pick::Open),
             AddFont => platform::pick(Pick::Font),
@@ -774,5 +796,9 @@ pub fn icon_sized(n: usize) -> egui::IconData {
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn options(ctx_title: &str) -> eframe::NativeOptions {
-    eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_title(ctx_title).with_inner_size(vec2(1500.0, 940.0)).with_min_inner_size(vec2(900.0, 600.0)).with_icon(icon()), ..Default::default() }
+    eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_title(ctx_title).with_inner_size(vec2(1500.0, 940.0)).with_min_inner_size(vec2(900.0, 600.0)).with_icon(icon()).with_app_id("hexaphoto"),
+        // The stock Mac menu quits without asking to save; the app handles Cmd+Q itself.
+        #[cfg(target_os = "macos")]
+        event_loop_builder: Some(Box::new(|b| { use winit::platform::macos::EventLoopBuilderExtMacOS; b.with_default_menu(false); })),
+        ..Default::default() }
 }

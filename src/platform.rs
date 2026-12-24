@@ -73,9 +73,22 @@ pub fn mime(ext: &str) -> &'static str {
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod imp {
     use super::*;
+    thread_local! { static CLIPBOARD: std::cell::RefCell<Option<arboard::Clipboard>> = const { std::cell::RefCell::new(None) } }
+    /// Uses the system clipboard. It stays open because on Linux a copied image disappears with its owner.
+    pub fn clipboard<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>) -> Option<T> {
+        CLIPBOARD.with_borrow_mut(|c| {
+            if c.is_none() { *c = arboard::Clipboard::new().ok() }
+            f(c.as_mut()?).ok()
+        })
+    }
+    pub fn close_clipboard() { CLIPBOARD.with_borrow_mut(|c| *c = None) }
+    /// Linux file dialogs match extensions by exact case, so offer PHOTO.JPG as well as photo.jpg.
+    pub fn exts(v: &[&str]) -> Vec<String> {
+        v.iter().flat_map(|e| { let up = e.to_uppercase(); let both = cfg!(target_os = "linux") && up != *e; std::iter::once(e.to_string()).chain(both.then_some(up)) }).collect()
+    }
     pub fn pick(p: Pick) {
         let d = rfd::FileDialog::new();
-        let d = if p == Pick::Font { d.add_filter("Fonts", &["ttf", "otf", "ttc"]) } else { d.add_filter("Images and projects", crate::engine::io::OPEN_EXT) };
+        let d = if p == Pick::Font { d.add_filter("Fonts", &exts(&["ttf", "otf", "ttc"])) } else { d.add_filter("Images and projects", &exts(crate::engine::io::OPEN_EXT)) };
         for f in d.pick_files().unwrap_or_default() {
             match std::fs::read(&f) { Ok(bytes) => deliver(Incoming::File { pick: p, name: f.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()), uri: String::new(), bytes }), Err(e) => eprintln!("{e}") }
         }

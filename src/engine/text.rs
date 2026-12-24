@@ -26,7 +26,8 @@ fn db() -> &'static RwLock<fontdb::Database> {
     static DB: OnceLock<RwLock<fontdb::Database>> = OnceLock::new();
     DB.get_or_init(|| {
         let mut d = fontdb::Database::new();
-        #[cfg(target_arch = "wasm32")]
+        // Windows and Android have a known default font; elsewhere the app brings its own.
+        #[cfg(not(any(windows, target_os = "android")))]
         for f in [
             include_bytes!("../../assets/fonts/Lato-Regular.ttf").as_slice(), include_bytes!("../../assets/fonts/Lato-Bold.ttf"), include_bytes!("../../assets/fonts/Lato-Italic.ttf"),
             include_bytes!("../../assets/fonts/PTSerif-Regular.ttf"), include_bytes!("../../assets/fonts/PTSerif-Bold.ttf"), include_bytes!("../../assets/fonts/Pacifico-Regular.ttf"),
@@ -57,7 +58,7 @@ pub fn families() -> Arc<Vec<String>> {
     *FAMILIES.write().unwrap_or_else(|e| e.into_inner()) = Some(v.clone());
     v
 }
-pub const DEFAULT_FAMILY: &str = if cfg!(target_arch = "wasm32") { "Lato" } else if cfg!(target_os = "android") { "Roboto" } else { "Segoe UI" };
+pub const DEFAULT_FAMILY: &str = if cfg!(windows) { "Segoe UI" } else if cfg!(target_os = "android") { "Roboto" } else { "Lato" };
 impl TextData {
     /// Renders with the first line's top at y = 0 and the alignment anchor at x = 0.
     pub fn render(&self) -> Pixels {

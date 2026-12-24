@@ -6,7 +6,7 @@ default-members = ["."]
 name = "hexaphoto"
 version = "0.1.0"
 edition = "2024"
-description = "HexaPhoto - a layered image editor for Windows"
+description = "HexaPhoto - a layered image editor"
 
 [lib]
 name = "hexaphoto"
@@ -33,6 +33,12 @@ tiny-skia = "0.12"
 arboard = "3"
 eframe = "0.38"
 rfd = "0.18"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3", features = ["wayland-data-control"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = { version = "0.30", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow"] }

@@ -17,7 +17,7 @@ pub fn apply(ctx: &egui::Context) {
             if first && fam == FontFamily::Proportional { v.insert(0, name.into()) } else { v.push(name.into()) }
         }
     };
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(not(any(windows, target_os = "android")))]
     add("lato", include_bytes!("../../assets/fonts/Lato-Regular.ttf").to_vec(), true);
     #[cfg(target_os = "android")]
     if let Ok(b) = std::fs::read("/system/fonts/Roboto-Regular.ttf") { add("roboto", b, true) }

@@ -1739,6 +1739,7 @@ dependencies = [
  "serde_bytes",
  "tiny-skia 0.12.0",
  "wasm-bindgen",
+ "winit",
 ]
 
 [[package]]

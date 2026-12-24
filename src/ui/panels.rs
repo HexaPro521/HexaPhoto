@@ -10,7 +10,9 @@ use eframe::egui::{self, Color32, Rect, RichText, Sense, Stroke, Ui, pos2, vec2}
 impl App {
     fn item(&mut self, ui: &mut Ui, c: Cmd) {
         let mut b = egui::Button::new(c.label());
-        let keys = match c { Cmd::Cut => Some("Ctrl+X".into()), Cmd::Copy => Some("Ctrl+C".into()), Cmd::CopyMerged => Some("Ctrl+Shift+C".into()), Cmd::Paste => Some("Ctrl+V".into()), _ => c.shortcut().map(|s| ui.ctx().format_shortcut(&s)) };
+        let ctx = ui.ctx().clone();
+        let key = |shift, k| ctx.format_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers { shift, ..egui::Modifiers::COMMAND }, k));
+        let keys = match c { Cmd::Cut => Some(key(false, egui::Key::X)), Cmd::Copy => Some(key(false, egui::Key::C)), Cmd::CopyMerged => Some(key(true, egui::Key::C)), Cmd::Paste => Some(key(false, egui::Key::V)), _ => c.shortcut().map(|s| ui.ctx().format_shortcut(&s)) };
         if let Some(k) = keys { b = b.shortcut_text(k) }
         if ui.add_enabled(self.enabled(c), b).clicked() { ui.close(); let ctx = ui.ctx().clone(); self.run(&ctx, c) }
     }
@@ -112,7 +114,7 @@ impl App {
                     ui.add_enabled_ui(n > 2, |ui| if ui.button("Make selection").clicked() { self.pen_selection() });
                     ui.add_enabled_ui(n > 1, |ui| if ui.button("Make shape layer").clicked() { self.pen_shape() });
                     ui.add_enabled_ui(n > 0, |ui| if ui.button("Clear").clicked() { self.pen.clear(); self.pen_closed = false });
-                    ui.label(RichText::new("Click for corners, drag for curves, Ctrl+drag moves a point").color(theme::DIM));
+                    ui.label(RichText::new(format!("Click for corners, drag for curves, {}+drag moves a point", super::ctrl(ui.ctx()))).color(theme::DIM));
                 }
                 Tool::Text => { font_controls(ui, &mut o.text); ui.label(RichText::new("Click the image to add text; edit it under Properties").color(theme::DIM)); }
                 Tool::Eyedropper => { ui.label(RichText::new("Click picks the foreground color, Alt+click the background").color(theme::DIM)); }
@@ -141,7 +143,7 @@ impl App {
             if ui.button("Flip V").clicked() { t.flip(false); ch = true }
             if ui.button("Rotate 90°").clicked() { let q = t.quad; t.rotate(&q, 90.0); ch = true }
         }
-        ui.toggle_value(&mut self.distort, "Distort").on_hover_text("Drag single corners. With a keyboard, hold Ctrl");
+        ui.toggle_value(&mut self.distort, "Distort").on_hover_text(format!("Drag single corners. With a keyboard, hold {}", super::ctrl(ui.ctx())));
         sampling_combo(ui, &mut self.opts.sampling);
         if ch { self.nudge(0, 0) }
         if ui.add(egui::Button::new(RichText::new("Apply").color(Color32::BLACK)).fill(theme::ACCENT)).clicked() { self.commit_transform() }

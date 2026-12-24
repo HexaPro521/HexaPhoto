@@ -239,6 +239,13 @@ fn recovers_work_after_a_crash_and_cleans_up() {
     h.run_steps(4);
     assert_eq!((ds(&h).doc.w, ds(&h).doc.h), (800, 600));
     assert!(ds(&h).modified(), "recovered work still needs saving");
+    // Ended by the system without asking: the work must still be there next time.
+    eframe::App::on_exit(h.state_mut());
+    let kept: Vec<_> = std::fs::read_dir(&rec).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "hexa")).collect();
+    assert_eq!(kept.len(), 1, "unsaved work is kept");
+    let d = hexaphoto::engine::io::decode(&std::fs::read(kept[0].path()).unwrap(), &kept[0].path()).unwrap();
+    assert_eq!((d.w, d.h), (800, 600));
+    h.state_mut().allow_quit = true;
     eframe::App::on_exit(h.state_mut());
     assert_eq!(std::fs::read_dir(&rec).unwrap().count(), 0, "a clean exit leaves nothing behind");
     std::fs::remove_dir_all(&dir).unwrap();

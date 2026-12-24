@@ -1,6 +1,6 @@
 # HexaPhoto
 
-A layered image editor for Windows, written in Rust. It has its own interface and
+A layered image editor for Windows, Linux, macOS, Android and the web, written in Rust. It has its own interface and
 artwork and is not affiliated with Adobe. It can read and write layered PSD files.
 
 ## Build and run
@@ -37,7 +37,14 @@ The result is a single executable. Press F1 in the app for all tools and shortcu
 - `src/ui`: desktop interface built on egui
 - `tests/engine.rs`, `tests/ui.rs`: `cargo test` runs both; the UI tests drive the real app off-screen
 
-Preferences and recovery files live in `%LOCALAPPDATA%\HexaPhoto`.
+Preferences and recovery files live in `%LOCALAPPDATA%\HexaPhoto` on Windows,
+`~/.local/share/hexaphoto` on Linux and `~/Library/Application Support/HexaPhoto` on macOS.
+
+## Linux and macOS
+- **Linux:** `tools/build-linux.sh` writes a `.deb` and a `.tar.gz` for 64-bit Intel and AMD PCs. The `.tar.gz` has an `install.sh` for other distributions.
+- **macOS 11 or newer:** `tools/build-macos.sh` writes a `.dmg` for Apple silicon and Intel. It isn't notarized by Apple, so the first launch needs System Settings > Privacy & Security > Open Anyway. Set `SIGN_IDENTITY` to sign with a Developer ID.
+- On a Mac, Cmd replaces Ctrl. Open images from inside the app or by dragging them onto its window; Finder's "Open With" is not supported.
+- The "Linux and macOS" GitHub workflow tests and packages both when run by hand, for a `v*` tag, or for a `build/...` branch.
 
 ## Website and Android
 All versions share `src/engine` and `src/ui`; `src/platform.rs` holds the differences.

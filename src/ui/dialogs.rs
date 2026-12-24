@@ -233,7 +233,7 @@ impl App {
             Dialog::Help => {
                 egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
                     ui.strong("Navigation");
-                    ui.label("Space or middle button: pan\nScroll: pan.  Ctrl or Alt + scroll: zoom at the pointer\n[ and ]: brush size.  Shift + [ and ]: hardness.  1 to 0: opacity");
+                    ui.label(format!("Space or middle button: pan\nScroll: pan.  {} or Alt + scroll: zoom at the pointer\n[ and ]: brush size.  Shift + [ and ]: hardness.  1 to 0: opacity", super::ctrl(ui.ctx())));
                     ui.strong("While drawing");
                     ui.label("Shift + click: straight line from the last stroke\nAlt + click: pick a color, or set the clone source\nShift, Alt or both on a selection: add, subtract, intersect\nHold Shift while dragging a shape: keep it square");
                     ui.strong("Tools (press again to cycle)");
@@ -288,7 +288,7 @@ impl App {
                 let e = io::EXPORT_EXT[fmt];
                 let stem = self.docs.get(self.cur).and_then(|d| std::path::Path::new(&d.name).file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or("image".into());
                 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-                if let Some(p) = rfd::FileDialog::new().add_filter(e.to_uppercase(), &[e]).set_file_name(format!("{stem}.{e}")).save_file() { self.save_to(self.cur, &p, self.prefs.quality, false); }
+                if let Some(p) = rfd::FileDialog::new().add_filter(e.to_uppercase(), &crate::platform::exts(&[e])).set_file_name(format!("{stem}.{e}")).save_file() { self.save_to(self.cur, &p, self.prefs.quality, false); }
                 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
                 self.send(self.cur, &format!("{stem}.{e}"), true);
             }
