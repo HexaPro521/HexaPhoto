@@ -1,0 +1,9 @@
+# The site is built on a PC with tools/build-web.ps1, then: netlify deploy --prod --no-build
+[build]
+  publish = "web/dist"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"

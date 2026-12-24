@@ -2,3 +2,6 @@ target/
 web/dist/
 dist/
 .tools/
+
+# Local Netlify folder
+.netlify

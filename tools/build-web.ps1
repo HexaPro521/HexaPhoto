@@ -8,6 +8,9 @@ if (-not (Test-Path $bind)) {
     $v = [regex]::Match((Get-Content Cargo.lock -Raw), 'name = "wasm-bindgen"\r?\nversion = "([^"]+)"').Groups[1].Value
     Invoke-Step cargo install wasm-bindgen-cli --version $v --locked --root .tools
 }
+# The website is public, so keep this computer's folder names out of the program.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$HOME\.cargo" }
+$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$cargoHome=cargo$([char]0x1f)--remap-path-prefix=$PWD=hexaphoto"
 Invoke-Step cargo build --profile mobile --target wasm32-unknown-unknown -p hexaphoto-web
 New-Item -ItemType Directory -Force web\dist | Out-Null
 Invoke-Step $bind target\wasm32-unknown-unknown\mobile\hexaphoto_web.wasm --target no-modules --no-typescript --remove-name-section --remove-producers-section --out-dir web\dist
