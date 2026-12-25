@@ -82,7 +82,7 @@ Preferences and recovery files live in `%LOCALAPPDATA%\HexaPhoto` on Windows,
 All versions share `src/engine` and `src/ui`; `src/platform.rs` holds the differences.
 
 - **Website:** `powershell -ExecutionPolicy Bypass -File tools\build-web.ps1` writes `web\dist`, which any static host can serve. You can also open `web\dist\index.html` directly; keep the whole folder together. `offline.js` is only used that way, so a host does not need it.
-- **Live site:** https://hexaphoto.netlify.app. After building the website, `netlify deploy --prod --no-build` updates it.
+- **Live site:** https://hexapro521.github.io/HexaPhoto/. `..\release.ps1 HexaPhoto -For web`, then `..\release.ps1 HexaPhoto -Site`, updates it.
 - **Android 8 or newer:** `powershell -ExecutionPolicy Bypass -File tools\build-android.ps1` writes `dist\HexaPhoto.apk`, signed with the local debug key. Pass `-Keystore` and `-KeyAlias` for a store release, and `-Abi arm64-v8a` for a faster build.
 - **Touch:** two fingers pan and zoom. "Set source" and "Distort" in the options bar replace Alt+click and Ctrl+drag.
 - **Limits there:** images up to 50 megapixels and about 700 MB of undo history. The website runs filters on one thread and has only its bundled fonts, plus any added with File > Add font file.
