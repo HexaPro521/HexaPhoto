@@ -240,6 +240,11 @@ impl App {
         let s = &self.docs[self.cur];
         p.rect_stroke(ir, 0.0, Line::new(1.0, Color32::BLACK), egui::StrokeKind::Outside);
         if self.grid || s.zoom >= 12.0 { grid(&p, r, s, ppp, self.grid) }
+        if self.tool.mirrors() {
+            let line = Line::new(1.0, theme::ACCENT.gamma_multiply(0.7));
+            if self.opts.mirror[0] { p.vline(ir.center().x, ir.y_range(), line); }
+            if self.opts.mirror[1] { p.hline(ir.x_range(), ir.center().y, line); }
+        }
         self.overlays(ui, &p, r, ppp);
         self.cursor_overlay(ui, &resp, &p, r, ppp);
     }
@@ -472,6 +477,7 @@ impl App {
         if matches!(op, Op::Clone(..) | Op::Heal(..)) && self.opts.all_layers { s.refresh(); source = Some((TileMap::from_vec(s.doc.rect(), &s.comp, [0; 4]), 0, 0)) }
         match Stroke::new(&s.doc, op, b, s.edit_mask, source) {
             Ok(mut st) => {
+                st.mirror = self.opts.mirror;
                 let pr = self.pressure;
                 let mut r = IRect::EMPTY;
                 if m.shift && let Some((k, q)) = self.last_stroke && k == key { r = st.to(&mut s.doc, q, pr); r = r.union(&st.line_to(&mut s.doc, d, pr)) } else { r = r.union(&st.to(&mut s.doc, d, pr)) }

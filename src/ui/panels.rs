@@ -85,6 +85,12 @@ impl App {
                 if t != Tool::Pencil { pct(ui, "Flow", &mut b.flow) }
                 pct(ui, "Smoothing", &mut b.smoothing);
                 if matches!(t, Tool::Brush | Tool::Pencil | Tool::Clone) { widgets::blend_combo(ui, "brush-mode", &mut b.mode, false, 110.0); }
+                if t.mirrors() {
+                    let m = &mut self.opts.mirror;
+                    let name = match m { [false, false] => "Mirror: off", [true, false] => "Mirror: left and right", [false, true] => "Mirror: top and bottom", _ => "Mirror: both ways" };
+                    ui.menu_button(name, |ui| { ui.checkbox(&mut m[0], "Left and right"); ui.checkbox(&mut m[1], "Top and bottom"); }).response.on_hover_text("Paints the mirror image too");
+                }
+                let b = self.brush();
                 let mut reset = false;
                 ui.menu_button("Brush tip", |ui| {
                     ui.set_min_width(240.0);

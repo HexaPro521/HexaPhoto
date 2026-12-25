@@ -66,6 +66,8 @@ pub struct Stroke {
     left: f32,
     count: i32,
     carry: Vec<[f32; 4]>,
+    /// Also paints the mirror image: left and right, top and bottom.
+    pub mirror: [bool; 2],
 }
 impl Stroke {
     pub fn new(doc: &Document, op: Op, brush: Brush, on_mask: bool, source: Option<(Pixels, i32, i32)>) -> Result<Self, &'static str> {
@@ -81,7 +83,7 @@ impl Stroke {
         };
         Ok(Self {
             op, brush, layer: l.id, on_mask, orig, orig_mask: l.mask.as_ref().filter(|_| on_mask).map(|m| m.map.clone()), source, cov: TileMap::new(0.0), touched: IRect::EMPTY,
-            sel: doc.sel.clone(), last: None, smooth: [0.0; 2], left: 0.0, count: 0, carry: vec![],
+            sel: doc.sel.clone(), last: None, smooth: [0.0; 2], left: 0.0, count: 0, carry: vec![], mirror: [false; 2],
         })
     }
     /// Extends the stroke to a document point; returns the changed document rectangle.
@@ -110,14 +112,26 @@ impl Stroke {
             }
         }
         self.last = Some((q, pressure));
-        let mut dirty = IRect::EMPTY;
-        for (c, pr) in dabs {
-            dirty = dirty.union(&self.dab(doc, c, pr, ox, oy));
+        // These copy from somewhere or carry paint along, which has no mirror image.
+        let alone = matches!(self.op, Op::Smudge | Op::Clone(..) | Op::Heal(..) | Op::SpotHeal);
+        let page = doc.rect().shift(-ox, -oy);
+        let mut all = IRect::EMPTY;
+        for flip in [[false, false], [true, false], [false, true], [true, true]] {
+            if (0..2).any(|i| flip[i] && (alone || !self.mirror[i])) { continue }
+            let first = self.count;
+            let mut dirty = IRect::EMPTY;
+            for (c, pr) in &dabs {
+                dirty = dirty.union(&self.dab(doc, *c, *pr, ox, oy, flip, page));
+            }
+            // The mirror image has the same scatter.
+            if flip != [self.mirror[0] && !alone, self.mirror[1] && !alone] { self.count = first }
+            if dirty.is_empty() { continue }
+            if self.op != Op::Smudge { self.compose(doc, dirty, ox, oy) }
+            all = all.union(&dirty);
         }
-        if dirty.is_empty() { return dirty }
-        self.touched = self.touched.union(&dirty);
-        if self.op != Op::Smudge { self.compose(doc, dirty, ox, oy) }
-        dirty.shift(ox, oy)
+        if all.is_empty() { return all }
+        self.touched = self.touched.union(&all);
+        all.shift(ox, oy)
     }
     /// Straight line from the previous point without smoothing lag.
     pub fn line_to(&mut self, doc: &mut Document, p: [f32; 2], pressure: f32) -> IRect {
@@ -126,7 +140,7 @@ impl Stroke {
         self.brush.smoothing = s;
         r
     }
-    fn dab(&mut self, doc: &mut Document, c: [f32; 2], pressure: f32, ox: i32, oy: i32) -> IRect {
+    fn dab(&mut self, doc: &mut Document, c: [f32; 2], pressure: f32, ox: i32, oy: i32, flip: [bool; 2], page: IRect) -> IRect {
         self.count += 1;
         let n = |k: i32| noise(self.count, k) * 2.0 - 1.0;
         let b = &self.brush;
@@ -135,12 +149,14 @@ impl Stroke {
         size *= 1.0 - b.size_jitter * noise(self.count, 1);
         let r = (size / 2.0).max(0.35);
         let c = [c[0] + n(2) * b.scatter * b.size, c[1] + n(3) * b.scatter * b.size];
+        let c = [if flip[0] { (page.x0 + page.x1) as f32 - c[0] } else { c[0] }, if flip[1] { (page.y0 + page.y1) as f32 - c[1] } else { c[1] }];
+        let side = flip.map(|f| if f { -1.0 } else { 1.0 });
         let (s, co) = (b.angle + n(4) * b.angle_jitter * 180.0).to_radians().sin_cos();
         let round = b.roundness.clamp(0.05, 1.0);
         let flow = if pencil { 1.0 } else { b.flow } * if b.pressure_opacity { pressure } else { 1.0 };
         let hard = b.hardness.clamp(0.0, 1.0);
         let shape = move |x: i32, y: i32| {
-            let (dx, dy) = (x as f32 + 0.5 - c[0], y as f32 + 0.5 - c[1]);
+            let (dx, dy) = ((x as f32 + 0.5 - c[0]) * side[0], (y as f32 + 0.5 - c[1]) * side[1]);
             let (u, v) = (dx * co + dy * s, (-dx * s + dy * co) / round);
             let d = u.hypot(v);
             if pencil { return if d <= r { 1.0 } else { 0.0 } }

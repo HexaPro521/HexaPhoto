@@ -26,6 +26,7 @@ The result is a single executable that needs nothing installed. Press F1 in the 
 - **Tools (32)**: move, marquees, lassos, magic wand, quick selection, crop, eyedropper, spot healing,
   healing, clone, brush, pencil, eraser, bucket, gradient, smudge, blur, sharpen, dodge, burn, sponge,
   pen, text, five shapes, hand, zoom
+- **Mirror painting**: brushes can paint the mirror image too, left and right, top and bottom, or both
 - **Animation**: a frame timeline with playback, in-between frames, faint neighboring frames, and a time for each frame;
   opens animated GIF, PNG and WebP, and exports animated GIF and PNG
 - **Free transform**: scale, rotate, flip and perspective distort

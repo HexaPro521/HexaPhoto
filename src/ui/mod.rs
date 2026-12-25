@@ -60,6 +60,8 @@ pub struct Opts {
     pub grad_from_colors: bool,
     pub opacity: f32,
     pub sponge_up: bool,
+    /// Left and right, top and bottom.
+    pub mirror: [bool; 2],
     pub shape_fill: bool,
     pub shape_stroke: bool,
     pub shape_width: f32,
@@ -168,7 +170,7 @@ impl App {
         let prefs = platform::load_prefs().or_else(|| data_dir.as_ref().and_then(|d| std::fs::read(d.join("prefs.bin")).ok())).and_then(|b| rmp_serde::from_slice(&b).ok()).unwrap_or_default();
         let mut a = Self {
             docs: vec![], cur: 0, tool: Tool::Brush, fg: [0.0; 3], bg: [1.0; 3], prefs,
-            opts: Opts { combine: Combine::New, feather: 0.0, tolerance: 32.0, contiguous: true, all_layers: true, auto_select: false, gradient: Gradient::default(), grad_type: 0, grad_reverse: false, grad_from_colors: true, opacity: 1.0, sponge_up: true, shape_fill: true, shape_stroke: false, shape_width: 4.0, radius: 0.0, sides: 6.0, text: TextData::default(), crop_ratio: 0, sampling: transform::Sampling::Bicubic },
+            opts: Opts { combine: Combine::New, feather: 0.0, tolerance: 32.0, contiguous: true, all_layers: true, auto_select: false, gradient: Gradient::default(), grad_type: 0, grad_reverse: false, grad_from_colors: true, opacity: 1.0, sponge_up: true, mirror: [false; 2], shape_fill: true, shape_stroke: false, shape_width: 4.0, radius: 0.0, sides: 6.0, text: TextData::default(), crop_ratio: 0, sampling: transform::Sampling::Bicubic },
             act: Act::None, poly: vec![], pen: vec![], pen_closed: false, crop: None, transform: None, clone_src: None, clone_delta: None, last_stroke: None, dialog: None, last_filter: None, status: (String::new(), 0.0), clip: None, grid: false, panels: true, pressure: 1.0, cursor: None, how: Combine::New, zoom_req: None,
             hist: (0, [[0; 256]; 3]), rename: None, focus_text: false, thumbs: HashMap::new(), quitting: false, allow_quit: false, time: 0.0, data_dir, lock: None, autosave_at: 0.0,
             saved_prefs: vec![], saving: vec![], close_after: None, compact: false, sheet: None, touch: false, alt_once: false, distort: false, gesture: false, held: None, last_ptr: None, keyboard: false, ppp: 1.0, display: String::new(), filtering: false, timeline: false, export_all: false, calm: platform::calm(), glide: false, shown: (0, 0.0), dialog_at: None, last_sheet: Sheet::Layers,

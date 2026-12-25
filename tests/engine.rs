@@ -171,6 +171,25 @@ fn brush_opacity_caps_overlapping_dabs() {
     assert_eq!(px(&mut d, 140, 50)[3], 255);
 }
 #[test]
+fn mirrored_strokes_are_symmetrical() {
+    let mut d = Document::new(101, 80, Some([255; 4]));
+    // Uneven tips and scatter have to be mirrored as well.
+    let b = Brush { size: 16.0, smoothing: 0.0, roundness: 0.3, angle: 30.0, scatter: 0.5, size_jitter: 0.5, angle_jitter: 0.3, flow: 0.5, ..Default::default() };
+    let mut s = Stroke::new(&d, Op::Paint([0.0; 3]), b, false, None).unwrap();
+    s.mirror = [true, true];
+    s.to(&mut d, [15.0, 12.0], 1.0);
+    s.line_to(&mut d, [30.0, 25.0], 1.0);
+    s.line_to(&mut d, [44.0, 20.0], 1.0);
+    s.finish(&mut d).unwrap();
+    let mut dark = 0;
+    for y in 0..40 { for x in 0..50 {
+        let c = px(&mut d, x, y);
+        dark += (c[0] < 128) as i32;
+        for o in [px(&mut d, 100 - x, y), px(&mut d, x, 79 - y), px(&mut d, 100 - x, 79 - y)] { assert!(near(o, c, 1), "{x} {y}: {o:?} {c:?}") }
+    } }
+    assert!(dark > 100, "{dark}");
+}
+#[test]
 fn every_brush_op_runs() {
     for op in [Op::Pencil([1.0, 0.0, 0.0]), Op::Clone(30, 0), Op::Heal(30, 0), Op::SpotHeal, Op::Dodge, Op::Burn, Op::Saturate(true), Op::Saturate(false), Op::Blur, Op::Sharpen, Op::Smudge] {
         let mut d = photo(200, 200);

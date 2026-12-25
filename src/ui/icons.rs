@@ -21,6 +21,8 @@ impl Tool {
         }
     }
     pub fn is_brush(self) -> bool { matches!(self, SpotHeal | Heal | Clone | Brush | Pencil | Eraser | Smudge | Blur | Sharpen | Dodge | Burn | Sponge) }
+    /// Whether it can paint the mirror image too.
+    pub fn mirrors(self) -> bool { self.is_brush() && !matches!(self, SpotHeal | Heal | Clone | Smudge) }
     pub fn is_select(self) -> bool { matches!(self, Marquee | Ellipse | Lasso | PolyLasso | Wand | Quick) }
     pub fn is_shape(self) -> bool { matches!(self, RectShape | OvalShape | Polygon | Star | Line) }
 }
