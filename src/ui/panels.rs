@@ -19,6 +19,7 @@ impl App {
     fn items(&mut self, ui: &mut Ui, v: &[Option<Cmd>]) { ui.set_min_width(220.0); for c in v { match c { Some(c) => self.item(ui, *c), None => { ui.separator(); } } } }
     pub fn menu_bar(&mut self, ui: &mut Ui) {
         use Cmd::*;
+        hexa_ui::strip(ui, &hexa_ui::PHOTO);
         egui::Panel::top("menu").show(ui, |ui| egui::ScrollArea::horizontal().id_salt("menu-scroll").show(ui, |ui| egui::MenuBar::new().ui(ui, |ui| {
             let has = !self.docs.is_empty();
             ui.menu_button("File", |ui| {
@@ -156,7 +157,7 @@ impl App {
         ui.toggle_value(&mut self.distort, "Distort").on_hover_text(format!("Drag single corners. With a keyboard, hold {}", super::ctrl(ui.ctx())));
         sampling_combo(ui, &mut self.opts.sampling);
         if ch { self.nudge(0, 0) }
-        if ui.add(egui::Button::new(RichText::new("Apply").color(Color32::BLACK)).fill(theme::ACCENT)).clicked() { self.commit_transform() }
+        if hexa_ui::primary(ui, &hexa_ui::PHOTO, "Apply").clicked() { self.commit_transform() }
         if ui.button("Cancel").clicked() { self.cancel_transform() }
     }
     pub fn toolbox(&mut self, ui: &mut Ui) {
@@ -209,7 +210,7 @@ impl App {
         let ctx = ui.ctx();
         let (a, h) = (ctx.animate_bool(resp.id.with("on"), on), ctx.animate_bool(resp.id.with("hover"), resp.hovered()));
         ui.painter().rect_filled(r, 3.0, theme::fade(theme::fade(Color32::TRANSPARENT, Color32::from_gray(74), h), theme::ACCENT, a));
-        icons::draw(ui.painter(), Rect::from_center_size(r.center(), vec2(size, size) * 0.68), t, theme::fade(theme::TEXT, Color32::from_rgb(28, 22, 10), a));
+        icons::draw(ui.painter(), Rect::from_center_size(r.center(), vec2(size, size) * 0.68), t, theme::fade(theme::TEXT, theme::BG, a));
         if resp.on_hover_text(format!("{n} ({})", k.name())).clicked() { self.set_tool(t) }
     }
     fn color_button(&mut self, ui: &mut Ui) {
@@ -272,7 +273,7 @@ impl App {
             ui.label(RichText::new(if crate::platform::ANDROID || self.compact { "Start with one of these" } else { "Drop an image here, or start with one of these" }).color(theme::DIM));
             ui.add_space(14.0);
             let ctx = ui.ctx().clone();
-            if ui.add_sized([200.0, 32.0], egui::Button::new(RichText::new("New image").color(Color32::BLACK)).fill(theme::ACCENT)).clicked() { self.run(&ctx, Cmd::New) }
+            if hexa_ui::primary_sized(ui, &hexa_ui::PHOTO, "New image", vec2(200.0, 32.0)).clicked() { self.run(&ctx, Cmd::New) }
             if ui.add_sized([200.0, 32.0], egui::Button::new("Open…")).clicked() { self.run(&ctx, Cmd::Open) }
             ui.add_space(14.0);
             for p in self.prefs.recent.iter().take(6).cloned().collect::<Vec<_>>() { if ui.link(p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned())).on_hover_text(p.display().to_string()).clicked() { self.open_path(&p) } }
@@ -410,7 +411,7 @@ impl App {
         let p = ui.painter().clone();
         let ctx = ui.ctx().clone();
         let lit = |k: &str, on: bool| ctx.animate_bool(egui::Id::unique((k, l.id)), on);
-        p.rect_filled(r, 2.0, theme::fade(theme::fade(Color32::from_gray(51), Color32::from_gray(58), lit("row-hover", resp.hovered())), Color32::from_rgb(84, 68, 44), lit("row-on", active)));
+        p.rect_filled(r, 2.0, theme::fade(theme::fade(Color32::from_gray(51), Color32::from_gray(58), lit("row-hover", resp.hovered())), theme::SELECT, lit("row-on", active)));
         // Eye toggle.
         let eye = Rect::from_min_size(r.min, vec2(24.0, 38.0));
         let er = ui.interact(eye, resp.id.with("eye"), Sense::click()).on_hover_text("Show or hide");

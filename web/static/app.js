@@ -69,7 +69,7 @@ async function recover() {
     const owner = k.split(':')[0];
     if (owner === session || recovered.includes(k) || live.has(`hexaphoto-${owner}`)) continue;
     const b = await store('readonly', s => s.get(k));
-    if (b) { deliver(RECOVER, 'Recovered image.hexa', b); recovered.push(k); }
+    if (b) { deliver(RECOVER, 'Recovered image.hexaphoto', b); recovered.push(k); }
   }
 }
 

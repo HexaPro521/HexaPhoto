@@ -30,7 +30,7 @@ The result is a single executable that needs nothing installed. Press F1 in the 
   opens animated GIF, PNG and WebP, and exports animated GIF and PNG
 - **Free transform**: scale, rotate, flip and perspective distort
 - **Filters (33)**: blur, sharpen, noise, distort, pixelate, stylize, light and render, with live preview
-- **Files**: `.hexa` projects, layered PSD, PNG, JPEG, WebP, BMP, TIFF, GIF, TGA; opens ICO
+- **Files**: `.hexaphoto` projects (older versions: `.hexa`), layered PSD, PNG, JPEG, WebP, BMP, TIFF, GIF, TGA; opens ICO
 - Undo history of 80 steps, autosave every 90 seconds with crash recovery, pen pressure
 
 ## Graphics card
@@ -86,3 +86,13 @@ All versions share `src/engine` and `src/ui`; `src/platform.rs` holds the differ
 - **Android 8 or newer:** `powershell -ExecutionPolicy Bypass -File tools\build-android.ps1` writes `dist\HexaPhoto.apk`, signed with the local debug key. Pass `-Keystore` and `-KeyAlias` for a store release, and `-Abi arm64-v8a` for a faster build.
 - **Touch:** two fingers pan and zoom. "Set source" and "Distort" in the options bar replace Alt+click and Ctrl+drag.
 - **Limits there:** images up to 50 megapixels and about 700 MB of undo history. The website runs filters on one thread and has only its bundled fonts, plus any added with File > Add font file.
+
+## Releases
+
+`release.ps1` in the folder above this one makes the downloads of every Hexa app in the same way:
+
+    ..\release.ps1 HexaPhoto
+
+They go to `Releases\HexaPhoto\<version>` there, as `HexaPhoto-<version>-<system>`, with their checksums.
+The look (colours, fonts, the gradient, icons) is shared too: change it in `Shared\hexa-ui`, then run
+`Shared\sync.ps1`, which updates the copy in `vendor/hexa-ui`.

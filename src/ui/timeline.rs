@@ -175,7 +175,7 @@ impl App {
                 if on && follow { ui.scroll_to_rect(r, None) }
                 if !ui.is_rect_visible(r) { continue }
                 let p = ui.painter();
-                p.rect_filled(r, 3.0, theme::fade(Color32::from_gray(if resp.hovered() { 62 } else { 52 }), Color32::from_rgb(84, 68, 44), ctx.animate_bool(resp.id.with("on"), on)));
+                p.rect_filled(r, 3.0, theme::fade(Color32::from_gray(if resp.hovered() { 62 } else { 52 }), theme::SELECT, ctx.animate_bool(resp.id.with("on"), on)));
                 let k = (size.x / s.doc.w as f32).min(size.y / s.doc.h as f32);
                 let b = Rect::from_center_size(pos2(r.center().x, r.top() + 3.0 + size.y / 2.0), vec2((s.doc.w as f32 * k).max(2.0), (s.doc.h as f32 * k).max(2.0)));
                 widgets::checker(p, b, 5.0);

@@ -299,7 +299,7 @@ fn image_formats_round_trip() {
     std::fs::create_dir_all(&dir).unwrap();
     let mut d = photo(64, 48);
     let a = composite(&d, d.rect());
-    for e in ["hexa", "psd", "png", "webp", "bmp", "tiff", "tga", "jpg", "gif"] {
+    for e in ["hexaphoto", "hexa", "psd", "png", "webp", "bmp", "tiff", "tga", "jpg", "gif"] {
         let p = dir.join(format!("t.{e}"));
         io::save(&mut d, &p, 95).unwrap_or_else(|x| panic!("{e}: {x}"));
         let mut o = io::open(&p).unwrap_or_else(|x| panic!("{e}: {x}"));
@@ -341,7 +341,7 @@ fn encode_decode_in_memory_and_size_limit() {
     use std::path::Path;
     let px: Vec<[u8; 4]> = (0..64 * 48).map(|i| [(i % 64) as u8 * 4, (i / 64) as u8 * 5, 90, 255]).collect();
     let mut d = Document::from_pixels(64, 48, &px, "A");
-    for e in ["hexa", "psd", "png", "bmp", "tiff", "tga", "webp", "jpg", "gif"] {
+    for e in ["hexaphoto", "hexa", "psd", "png", "bmp", "tiff", "tga", "webp", "jpg", "gif"] {
         let (b, _) = io::encode(&mut d, e, 95).unwrap();
         let r = io::decode(&b, Path::new(&format!("x.{e}"))).unwrap_or_else(|m| panic!("{e}: {m}"));
         assert_eq!((r.w, r.h), (64, 48), "{e}");

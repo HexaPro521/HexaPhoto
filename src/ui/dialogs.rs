@@ -127,8 +127,8 @@ fn buttons(ui: &mut Ui, ok: &str) -> Out {
     ui.add_space(8.0);
     let mut o = Out::Open;
     ui.horizontal(|ui| {
-        if ui.add(egui::Button::new(egui::RichText::new(ok).color(egui::Color32::BLACK)).fill(theme::ACCENT).min_size(vec2(84.0, 26.0))).clicked() { o = Out::Ok }
-        if ui.add(egui::Button::new("Cancel").min_size(vec2(84.0, 26.0))).clicked() { o = Out::Cancel }
+        if hexa_ui::primary(ui, &hexa_ui::PHOTO, ok).clicked() { o = Out::Ok }
+        if ui.add(egui::Button::new("Cancel").min_size(vec2(84.0, 28.0))).clicked() { o = Out::Cancel }
     });
     if ui.input(|i| i.key_pressed(Key::Enter)) { o = Out::Ok }
     if ui.input(|i| i.key_pressed(Key::Escape)) { o = Out::Cancel }
@@ -217,7 +217,7 @@ impl App {
                 ui.label("Name");
                 ui.text_edit_singleline(name).accessible_name("Name");
                 ui.horizontal_wrapped(|ui| for i in 0..=io::EXPORT_EXT.len() { ui.selectable_value(fmt, i, save_ext(i).to_uppercase()); });
-                ui.label(egui::RichText::new(match save_ext(*fmt) { "hexa" => "Keeps everything editable.", "gif" => "Flat image. Animations keep every frame.", "psd" => "Keeps layers; text, shapes and effects become pixels.", _ => "Flat image without layers." }).color(theme::DIM));
+                ui.label(egui::RichText::new(match save_ext(*fmt) { io::EXT => "Keeps everything editable.", "gif" => "Flat image. Animations keep every frame.", "psd" => "Keeps layers; text, shapes and effects become pixels.", _ => "Flat image without layers." }).color(theme::DIM));
                 buttons(ui, "Save")
             }
             Dialog::Live(l) => {
@@ -283,7 +283,7 @@ impl App {
         ui.add_space(8.0);
         let mut o = Out::Open;
         ui.horizontal(|ui| {
-            if ui.add(egui::Button::new(egui::RichText::new("Save").color(egui::Color32::BLACK)).fill(theme::ACCENT).min_size(vec2(84.0, 26.0))).clicked() { o = if save(self) { Out::Ok } else { Out::Cancel } }
+            if hexa_ui::primary(ui, &hexa_ui::PHOTO, "Save").clicked() { o = if save(self) { Out::Ok } else { Out::Cancel } }
             if ui.button("Don't save").clicked() { o = Out::Ok }
             if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) { o = Out::Cancel }
         });
@@ -350,7 +350,7 @@ impl App {
         }
     }
 }
-fn save_ext(i: usize) -> &'static str { if i == 0 { "hexa" } else { io::EXPORT_EXT[i - 1] } }
+fn save_ext(i: usize) -> &'static str { if i == 0 { io::EXT } else { io::EXPORT_EXT[i - 1] } }
 pub fn sampling_combo(ui: &mut Ui, s: &mut Sampling) {
     let n = |s: Sampling| match s { Sampling::Nearest => "Nearest (hard edges)", Sampling::Bilinear => "Bilinear", Sampling::Bicubic => "Bicubic (smooth)" };
     egui::ComboBox::from_id_salt("sampling").width(150.0).selected_text(n(*s)).show_ui(ui, |ui| for x in [Sampling::Nearest, Sampling::Bilinear, Sampling::Bicubic] { ui.selectable_value(s, x, n(x)); }).response.accessible_name("Resampling");

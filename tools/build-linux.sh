@@ -33,6 +33,7 @@ tar -C "$work" --owner=0 --group=0 -czf "dist/$name.tar.gz" "$name"
 deb=$work/deb
 install -Dm755 "$bin" "$deb/usr/bin/hexaphoto"
 install -Dm644 linux/hexaphoto.desktop "$deb/usr/share/applications/hexaphoto.desktop"
+install -Dm644 "vendor/hexa-ui/mime/hexaphoto.xml" "$deb/usr/share/mime/packages/hexaphoto.xml"
 install -Dm644 "$work/hexaphoto.png" "$deb/usr/share/icons/hicolor/256x256/apps/hexaphoto.png"
 install -Dm644 "$work/$name/Font-licenses.txt" "$deb/usr/share/doc/hexaphoto/Font-licenses.txt"
 glibc=$(readelf -V "$bin" | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1 | cut -d_ -f2)

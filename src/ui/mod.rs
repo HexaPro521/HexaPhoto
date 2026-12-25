@@ -16,7 +16,7 @@ use crate::engine::{adjust, blend::BlendMode, compose, doc::*, io, paint::Brush,
 use canvas::{Act, TransformBox};
 use cmd::Cmd;
 use dialogs::{Dialog, LiveKind};
-use eframe::egui::{self, Color32, Key, Modifiers, vec2};
+use eframe::egui::{self, Key, Modifiers, vec2};
 use icons::Tool;
 use serde::{Deserialize, Serialize};
 use state::DocState;
@@ -292,7 +292,7 @@ impl App {
             }
         }
     }
-    fn psd_notes(notes: &[String]) -> Dialog { Dialog::Message("Saved with simplifications".into(), format!("PSD cannot keep these HexaPhoto features editable:\n\n• {}\n\nSave a .hexa project as well to keep everything.", notes.join("\n• "))) }
+    fn psd_notes(notes: &[String]) -> Dialog { Dialog::Message("Saved with simplifications".into(), format!("PSD cannot keep these HexaPhoto features editable:\n\n• {}\n\nSave a .hexaphoto project as well to keep everything.", notes.join("\n• "))) }
     /// Encodes and hands a document to the browser or Android; the answer arrives in `receive`.
     pub fn send(&mut self, i: usize, name: &str, export: bool) {
         let q = self.prefs.quality;
@@ -325,20 +325,20 @@ impl App {
         let direct = s.path.clone().filter(|p| !ask && Self::keeps_all(s, p));
         let path = direct.or_else(|| {
             let stem = Path::new(&s.name).file_stem().map_or("Untitled".into(), |n| n.to_string_lossy().into_owned());
-            Self::ask_save(&format!("{stem}.hexa"))
+            Self::ask_save(&format!("{stem}.{}", io::EXT))
         });
         let Some(p) = path else { return false };
         self.save_to(i, &p, q, true)
     }
-    fn keeps_all(s: &DocState, p: &Path) -> bool { io::ext(p) == "hexa" || (io::ext(p) == "psd" && !s.doc.animated()) || (!s.doc.animated() && s.doc.count() == 1 && s.doc.active().is_some_and(|l| matches!(l.kind, LayerKind::Raster(_)) && l.fx.is_empty())) }
+    fn keeps_all(s: &DocState, p: &Path) -> bool { hexa_ui::PHOTO.is_own(&io::ext(p)) || (io::ext(p) == "psd" && !s.doc.animated()) || (!s.doc.animated() && s.doc.count() == 1 && s.doc.active().is_some_and(|l| matches!(l.kind, LayerKind::Raster(_)) && l.fx.is_empty())) }
     #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     fn ask_save(_: &str) -> Option<PathBuf> { None }
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     fn ask_save(name: &str) -> Option<PathBuf> {
         // Linux dialogs don't add the extension, so suggest one and complete a bare name.
-        let name = if io::ext(Path::new(name)).is_empty() { format!("{name}.hexa") } else { name.into() };
-        let p = rfd::FileDialog::new().add_filter("HexaPhoto project", &["hexa"]).add_filter("Layered PSD", &["psd"]).add_filter("Flat image", &platform::exts(&["png", "jpg", "webp", "bmp", "tiff", "gif", "tga"])).set_file_name(name).save_file()?;
-        let full = p.with_extension("hexa");
+        let name = if io::ext(Path::new(name)).is_empty() { format!("{name}.{}", io::EXT) } else { name.into() };
+        let p = rfd::FileDialog::new().add_filter("HexaPhoto project", &[io::EXT]).add_filter("Layered PSD", &["psd"]).add_filter("Flat image", &platform::exts(&["png", "jpg", "webp", "bmp", "tiff", "gif", "tga"])).set_file_name(name).save_file()?;
+        let full = p.with_extension(io::EXT);
         Some(if io::ext(&p).is_empty() && !full.exists() { full } else { p })
     }
     pub fn save_to(&mut self, i: usize, p: &Path, quality: u8, adopt: bool) -> bool {
@@ -378,7 +378,7 @@ impl App {
     }
 
     // ---- crash recovery ----
-    fn recovery_file(&self, key: u64) -> Option<PathBuf> { self.data_dir.as_ref().map(|d| d.join("recovery").join(format!("{}-{key}.hexa", std::process::id()))) }
+    fn recovery_file(&self, key: u64) -> Option<PathBuf> { self.data_dir.as_ref().map(|d| d.join("recovery").join(format!("{}-{key}.{}", std::process::id(), io::EXT))) }
     fn drop_recovery(&self, key: u64) { platform::autosave(key, None); if let Some(f) = self.recovery_file(key) { let _ = std::fs::remove_file(f); } }
     fn start_recovery(&mut self) {
         let Some(dir) = self.data_dir.as_ref().map(|d| d.join("recovery")) else { return };
@@ -387,7 +387,7 @@ impl App {
         let mut found = vec![];
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let p = e.path();
-            if io::ext(&p) != "hexa" { continue }
+            if !hexa_ui::PHOTO.is_own(&io::ext(&p)) { continue }
             let pid = p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.split('-').next()).unwrap_or("").to_string();
             // Android runs one copy of the app, so nothing found there can be in use.
             let alive = !platform::ANDROID && std::fs::OpenOptions::new().write(true).open(dir.join(format!("{pid}.lock"))).is_ok_and(|f| f.try_lock().is_err());
@@ -812,8 +812,8 @@ impl eframe::App for App {
         // On the web, app.js delivers dropped files instead.
         #[cfg(not(target_arch = "wasm32"))]
         for f in ctx.input(|i| i.raw.dropped_files.clone()) { { let p = f.path().to_path_buf(); if self.docs.is_empty() || !ctx.input(|i| i.modifiers.shift) { self.open_path(&p) } else { self.place(&p) } } }
-        let speed = if self.motion() { 0.15 } else { 0.0 };
-        if ui.style().animation_time != speed { ctx.all_styles_mut(|s| s.animation_time = speed); ui.style_mut().animation_time = speed }
+        let on = self.motion();
+        if (ui.style().animation_time > 0.0) != on { hexa_ui::motion(&ctx, on); ui.style_mut().animation_time = ctx.global_style().animation_time }
         self.shortcuts(&ctx);
         let key = self.docs.get(self.cur).map_or(0, |d| d.key);
         if key != self.shown.0 || self.shown.1 == 0.0 { self.shown = (key, self.time) }
@@ -848,21 +848,8 @@ impl eframe::App for App {
     fn on_exit(&mut self) { self.shutdown() }
 }
 
-/// Window icon: a hexagon aperture.
-pub fn icon() -> egui::IconData { icon_sized(64) }
-pub fn icon_sized(n: usize) -> egui::IconData {
-    let mut rgba = vec![0u8; n * n * 4];
-    for y in 0..n { for x in 0..n {
-        let (u, v) = ((x as f32 + 0.5) / n as f32 * 2.0 - 1.0, (y as f32 + 0.5) / n as f32 * 2.0 - 1.0);
-        let hex = |u: f32, v: f32| (v.abs()).max(u.abs() * 0.866 + v.abs() * 0.5);
-        let (a, b) = (hex(u, v), hex(u * 0.819 - v * 0.574, u * 0.574 + v * 0.819));
-        let s = ((v.atan2(u) / std::f32::consts::TAU * 6.0 + 12.0) as i32) % 6;
-        let c = Color32::from_rgb(232 - s as u8 * 16, 163 - s as u8 * 14, 61 + s as u8 * 12);
-        let p = &mut rgba[(y * n + x) * 4..(y * n + x) * 4 + 4];
-        if a < 0.86 && b > 0.36 { p.copy_from_slice(&[c.r(), c.g(), c.b(), 255]) } else if a < 0.86 { p.copy_from_slice(&[33, 33, 34, 255]) }
-    } }
-    egui::IconData { rgba, width: n as u32, height: n as u32 }
-}
+/// Window icon.
+pub fn icon() -> egui::IconData { hexa_ui::window_icon(&hexa_ui::PHOTO) }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn options(ctx_title: &str) -> eframe::NativeOptions {
     eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_title(ctx_title).with_inner_size(vec2(1500.0, 940.0)).with_min_inner_size(vec2(900.0, 600.0)).with_icon(icon()).with_app_id("hexaphoto"),

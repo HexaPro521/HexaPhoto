@@ -10,7 +10,9 @@ use std::io::{BufWriter, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"HEXAPHO1";
-pub const OPEN_EXT: &[&str] = &["hexa", "psd", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "tga", "ico"];
+/// The app's own file type. Older versions called it `.hexa`.
+pub const EXT: &str = hexa_ui::PHOTO.ext;
+pub const OPEN_EXT: &[&str] = &[EXT, "hexa", "psd", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "tga", "ico"];
 pub const EXPORT_EXT: &[&str] = &["png", "jpg", "webp", "bmp", "tiff", "gif", "tga", "psd"];
 
 pub fn ext(p: &Path) -> String {
@@ -132,7 +134,7 @@ pub fn encode_as(doc: &mut Document, e: &str, quality: u8, animate: bool) -> Res
     doc.prepare();
     if animate && doc.animated() && animates(e) { return Ok((if e == "gif" { anim::encode_gif(doc)? } else { anim::encode_apng(doc)? }, vec![])) }
     match e {
-        "hexa" => return Ok((encode_native(doc)?, vec![])),
+        EXT | "hexa" => return Ok((encode_native(doc)?, vec![])),
         "psd" => return psd::write(doc).map(|(b, mut n)| { if doc.animated() { n.push("Animation: only the current frame is shown".into()) } (b, n) }),
         _ => {}
     }

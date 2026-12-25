@@ -85,7 +85,7 @@ public class HexaActivity extends NativeActivity {
             if (pending != null) { onSaved(token, name, "", "Another save is still open"); return; }
             this.token = token;
             pending = data;
-            // A generic type stops the picker from adding a second extension to .hexa and .psd.
+            // A generic type stops the picker from adding a second extension to .hexaphoto and .psd.
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE, name);
             try { startActivityForResult(i, SAVE); } catch (Exception e) { pending = null; onSaved(token, name, "", "No file picker is available"); }
         });
