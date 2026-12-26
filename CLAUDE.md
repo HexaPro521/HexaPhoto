@@ -1,7 +1,7 @@
 # HexaPhoto
 
 HexaPhoto is a layered image editor for Windows, Linux, macOS, Android and the web, written in Rust with egui/eframe.
-It is one of twelve Hexa apps that look and work alike. `README.md` says what it can do.
+It is one of thirteen Hexa apps that look and work alike. `README.md` says what it can do.
 
 ## Code
 - `src/engine`: the image engine, without any interface: tiles, compositing, painting, filters, files.
