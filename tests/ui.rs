@@ -180,6 +180,23 @@ fn menus_commands_and_resize() {
     assert_eq!((ds(&h).doc.w, ds(&h).doc.h, ds(&h).comp.len()), (400, 300, 120_000));
 }
 #[test]
+fn rulers_can_be_shown() {
+    let mut h = with_doc();
+    let x = h.ctx.clone();
+    x.input_mut(|i| i.time += 1.0);
+    let before = h.render().unwrap();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    h.run_steps(3);
+    assert!(h.state().rulers);
+    let after = h.render().unwrap();
+    shot(&mut h, "rulers");
+    let r: eframe::egui::Rect = h.ctx.data(|d| d.get_temp(eframe::egui::Id::unique("canvas-rect"))).unwrap();
+    let k = h.ctx.pixels_per_point();
+    let differs = |y: f32| (r.left() as u32 + 30..r.right() as u32 - 5).filter(|x| before.get_pixel((*x as f32 * k) as u32, ((r.top() + y) * k) as u32) != after.get_pixel((*x as f32 * k) as u32, ((r.top() + y) * k) as u32)).count();
+    assert!(differs(9.0) > 200 && differs(60.0) == 0, "{} {}", differs(9.0), differs(60.0));
+}
+
+#[test]
 fn closing_modified_image_asks_first() {
     let mut h = with_doc();
     cmd(&mut h, Cmd::LayerNew);

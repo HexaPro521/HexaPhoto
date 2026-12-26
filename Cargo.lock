@@ -1728,7 +1728,7 @@ dependencies = [
 
 [[package]]
 name = "hexaphoto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ab_glyph",
  "arboard",
@@ -1757,7 +1757,7 @@ dependencies = [
 
 [[package]]
 name = "hexaphoto-android"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "android-activity",
  "eframe",
@@ -1767,7 +1767,7 @@ dependencies = [
 
 [[package]]
 name = "hexaphoto-web"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "eframe",
  "hexaphoto",

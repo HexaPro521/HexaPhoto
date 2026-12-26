@@ -98,6 +98,7 @@ pub struct App {
     pub status: (String, f64),
     pub clip: Option<Clip>,
     pub grid: bool,
+    pub rulers: bool,
     pub panels: bool,
     pub pressure: f32,
     pub cursor: Option<[f32; 2]>,
@@ -171,7 +172,7 @@ impl App {
         let mut a = Self {
             docs: vec![], cur: 0, tool: Tool::Brush, fg: [0.0; 3], bg: [1.0; 3], prefs,
             opts: Opts { combine: Combine::New, feather: 0.0, tolerance: 32.0, contiguous: true, all_layers: true, auto_select: false, gradient: Gradient::default(), grad_type: 0, grad_reverse: false, grad_from_colors: true, opacity: 1.0, sponge_up: true, mirror: [false; 2], shape_fill: true, shape_stroke: false, shape_width: 4.0, radius: 0.0, sides: 6.0, text: TextData::default(), crop_ratio: 0, sampling: transform::Sampling::Bicubic },
-            act: Act::None, poly: vec![], pen: vec![], pen_closed: false, crop: None, transform: None, clone_src: None, clone_delta: None, last_stroke: None, dialog: None, last_filter: None, status: (String::new(), 0.0), clip: None, grid: false, panels: true, pressure: 1.0, cursor: None, how: Combine::New, zoom_req: None,
+            act: Act::None, poly: vec![], pen: vec![], pen_closed: false, crop: None, transform: None, clone_src: None, clone_delta: None, last_stroke: None, dialog: None, last_filter: None, status: (String::new(), 0.0), clip: None, grid: false, rulers: false, panels: true, pressure: 1.0, cursor: None, how: Combine::New, zoom_req: None,
             hist: (0, [[0; 256]; 3]), rename: None, focus_text: false, thumbs: HashMap::new(), quitting: false, allow_quit: false, time: 0.0, data_dir, lock: None, autosave_at: 0.0,
             saved_prefs: vec![], saving: vec![], close_after: None, compact: false, sheet: None, touch: false, alt_once: false, distort: false, gesture: false, held: None, last_ptr: None, keyboard: false, ppp: 1.0, display: String::new(), filtering: false, timeline: false, export_all: false, calm: platform::calm(), glide: false, shown: (0, 0.0), dialog_at: None, last_sheet: Sheet::Layers,
             #[cfg(not(target_arch = "wasm32"))]
@@ -533,7 +534,7 @@ impl App {
     }
     pub fn enabled(&self, c: Cmd) -> bool {
         use Cmd::*;
-        let Some(s) = self.docs.get(self.cur) else { return matches!(c, New | Open | AddFont | Quit | Paste | Help | Graphics | Motion | Panels | SwapColors | ResetColors | Grid) };
+        let Some(s) = self.docs.get(self.cur) else { return matches!(c, New | Open | AddFont | Quit | Paste | Help | Graphics | Motion | Panels | SwapColors | ResetColors | Grid | Rulers) };
         let l = s.doc.active();
         match c {
             Undo => s.idx > 0 || s.pending.is_some(), Redo => s.idx + 1 < s.hist.len(),
@@ -556,7 +557,7 @@ impl App {
         use Cmd::*;
         if !self.enabled(c) { return }
         // Commands act on settled state, except those that only change the view.
-        if !matches!(c, ZoomIn | ZoomOut | Fit | Actual | Grid | Panels | Timeline | Onion | Motion | SwapColors | ResetColors | Help | Graphics | AddFont | Undo | Play) {
+        if !matches!(c, ZoomIn | ZoomOut | Fit | Actual | Grid | Rulers | Panels | Timeline | Onion | Motion | SwapColors | ResetColors | Help | Graphics | AddFont | Undo | Play) {
             if let Some(s) = self.ds() { s.stop() }
             self.commit_transform();
             if let Some(s) = self.ds() { s.flush() }
@@ -658,6 +659,7 @@ impl App {
             ZoomIn | ZoomOut | Actual => self.act = Act::ZoomTo(match c { ZoomIn => 1.5, ZoomOut => 1.0 / 1.5, _ => 0.0 }),
             Fit => if let Some(s) = self.ds() { s.fit = true; self.glide = true },
             Grid => self.grid = !self.grid,
+            Rulers => self.rulers = !self.rulers,
             Panels => self.panels = !self.panels,
             LastFilter => if let Some(k) = self.last_filter.clone() { let n = k.name(); self.apply_now(k, n) },
             SwapColors => std::mem::swap(&mut self.fg, &mut self.bg),

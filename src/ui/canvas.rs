@@ -247,6 +247,7 @@ impl App {
         }
         self.overlays(ui, &p, r, ppp);
         self.cursor_overlay(ui, &resp, &p, r, ppp);
+        if self.rulers { rulers(ui, &p, r, &self.docs[self.cur], ppp) }
     }
 
     /// Follows view commands, gliding to the new place unless motion is off.
@@ -782,6 +783,38 @@ fn ants(p: &egui::Painter, r: Rect, v: &[[[i32; 2]; 2]], to: impl Fn(P) -> Pos2,
         if out.len() > 60000 { break }
     }
     p.extend(out);
+}
+/// Pixels of the image along the top and the left, with the place of the pointer.
+fn rulers(ui: &Ui, p: &egui::Painter, r: Rect, s: &super::state::DocState, ppp: f32) {
+    const WIDE: f32 = 18.0;
+    let v = ui.visuals();
+    let (line, font) = (Line::new(1.0, v.weak_text_color()), egui::FontId::proportional(9.5));
+    // Numbers are at least this far apart: 1, 2, 5, 10, 20 and so on.
+    let least = 56.0 / s.scale(ppp);
+    let ten = 10f32.powf(least.log10().floor()).max(1.0);
+    let step = [1.0, 2.0, 5.0, 10.0].map(|k| k * ten).into_iter().find(|n| *n >= least).unwrap_or(ten * 10.0);
+    let mouse = ui.input(|i| i.pointer.hover_pos()).filter(|m| r.contains(*m));
+    let (a, b) = (s.to_doc(r, ppp, r.min), s.to_doc(r, ppp, r.max));
+    for axis in 0..2 {
+        let strip = if axis == 0 { Rect::from_min_size(r.min, vec2(r.width(), WIDE)) } else { Rect::from_min_size(r.min, vec2(WIDE, r.height())) };
+        p.rect_filled(strip, 0.0, v.panel_fill);
+        let tick = |x: f32, long: f32, l: Line| if axis == 0 { p.vline(x, strip.bottom() - long..=strip.bottom(), l); } else { p.hline(strip.right() - long..=strip.right(), x, l); };
+        let small = if step >= 5.0 { step / 5.0 } else { step };
+        let first = (a[axis] / small).floor() as i64;
+        let last = (b[axis] / small).ceil() as i64;
+        let each = (step / small).round() as i64;
+        for i in first..=last {
+            let q = s.to_screen(r, ppp, [i as f32 * small; 2]);
+            let at = if axis == 0 { q.x } else { q.y };
+            if i.rem_euclid(each) != 0 { tick(at, 4.0, line); continue }
+            tick(at, WIDE, line);
+            let g = p.layout_no_wrap(format!("{}", i as f32 * small), font.clone(), v.text_color());
+            if axis == 0 { p.galley(pos2(at + 3.0, strip.top() + 1.0), g, v.text_color()) }
+            else { p.add(egui::epaint::TextShape::new(pos2(strip.left() + 1.0, at - 3.0), g, v.text_color()).with_angle(-std::f32::consts::FRAC_PI_2)); }
+        }
+        if let Some(m) = mouse { tick(if axis == 0 { m.x } else { m.y }, WIDE, Line::new(1.0, theme::ACCENT)) }
+    }
+    p.rect_filled(Rect::from_min_size(r.min, vec2(WIDE, WIDE)), 0.0, v.panel_fill);
 }
 fn grid(p: &egui::Painter, r: Rect, s: &super::state::DocState, ppp: f32, big: bool) {
     let step = if s.zoom >= 12.0 { 1 } else { let mut n = 16; while n as f32 * s.scale(ppp) < 14.0 { n *= 2 } n };
