@@ -17,7 +17,7 @@ macro_rules! cmds { ($($v:ident $l:literal $(($m:expr, $k:ident))?),* $(,)?) => 
     }
 }}
 cmds! {
-    New "New…" (C, N), Open "Open…" (C, O), Place "Place image as layer…", AddFont "Add font file…", Save "Save" (C, S), SaveAs "Save as…" (CS, S), Export "Export image…" (CA, S), Close "Close" (C, W), Quit "Quit" (C, Q),
+    New "New…" (C, N), Open "Open…" (C, O), Place "Place image as layer…", AddFont "Add font file…", Save "Save" (C, S), SaveAs "Save as…" (CS, S), Export "Export image…" (CA, S), Batch "Change many pictures…", Close "Close" (C, W), Quit "Quit" (C, Q),
     Undo "Undo" (C, Z), Redo "Redo" (CS, Z), Cut "Cut", Copy "Copy", CopyMerged "Copy merged", Paste "Paste", Clear "Clear" (N, Delete),
     FillFg "Fill with foreground" (A, Backspace), FillBg "Fill with background" (C, Backspace), StrokeSel "Stroke selection…", HealSel "Heal selection" (S, Delete), Transform "Free transform" (C, T),
     ImageSize "Image size…" (CA, I), CanvasSize "Canvas size…" (CA, C), CropSel "Crop to selection", Trim "Trim transparent edges",

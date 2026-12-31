@@ -536,7 +536,7 @@ impl App {
     }
     pub fn enabled(&self, c: Cmd) -> bool {
         use Cmd::*;
-        let Some(s) = self.docs.get(self.cur) else { return matches!(c, New | Open | AddFont | Quit | Paste | Help | Graphics | Motion | Panels | SwapColors | ResetColors | Grid | Rulers | Snap) };
+        let Some(s) = self.docs.get(self.cur) else { return matches!(c, New | Open | Batch | AddFont | Quit | Paste | Help | Graphics | Motion | Panels | SwapColors | ResetColors | Grid | Rulers | Snap) };
         let l = s.doc.active();
         match c {
             Undo => s.idx > 0 || s.pending.is_some(), Redo => s.idx + 1 < s.hist.len(),
@@ -581,6 +581,12 @@ impl App {
                 self.export_all = fmt > 0;
                 self.dialog = Some(Dialog::Export { fmt });
             }
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            Batch => if let Some(files) = rfd::FileDialog::new().set_title("Choose the pictures to change").add_filter("Images and projects", &platform::exts(io::OPEN_EXT)).pick_files().filter(|f| !f.is_empty()) {
+                self.dialog = Some(Dialog::Batch(Box::new(dialogs::Many::new(files, self.prefs.quality))));
+            },
+            #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+            Batch => {}
             Close => self.close(self.cur),
             Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Undo => if self.transform.is_some() { self.cancel_transform() } else if let Some(s) = self.ds() { s.undo() },

@@ -25,7 +25,9 @@ impl App {
             ui.menu_button("File", |ui| {
                 self.items(ui, &[Some(New), Some(Open)]);
                 if crate::platform::DESKTOP { ui.menu_button("Open recent", |ui| { if self.prefs.recent.is_empty() { ui.label("Nothing yet"); } for p in self.prefs.recent.clone() { if ui.button(p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned())).on_hover_text(p.display().to_string()).clicked() { ui.close(); self.open_path(&p) } } }); }
-                self.items(ui, &[Some(Place), Some(AddFont), None, Some(Save), Some(SaveAs), Some(Export), None, Some(Close)]);
+                self.items(ui, &[Some(Place), Some(AddFont), None, Some(Save), Some(SaveAs), Some(Export)]);
+                if cfg!(not(any(target_arch = "wasm32", target_os = "android"))) { self.items(ui, &[Some(Batch)]) }
+                self.items(ui, &[None, Some(Close)]);
                 if crate::platform::DESKTOP { self.item(ui, Quit) }
             });
             ui.menu_button("Edit", |ui| self.items(ui, &[Some(Undo), Some(Redo), None, Some(Cut), Some(Copy), Some(CopyMerged), Some(Paste), Some(Clear), None, Some(FillFg), Some(FillBg), Some(StrokeSel), Some(HealSel), None, Some(Transform)]));

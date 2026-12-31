@@ -197,6 +197,34 @@ fn rulers_can_be_shown() {
 }
 
 #[test]
+fn many_pictures_at_once() {
+    let d = std::env::temp_dir().join(format!("hexaphoto-many-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let files: Vec<_> = (0..5).map(|i| d.join(format!("{i}.png"))).collect();
+    for f in &files { image::RgbImage::new(3000, 100).save(f).unwrap() }
+    let mut h = with_doc();
+    h.state_mut().dialog = Some(hexaphoto::ui::dialogs::Dialog::Batch(Box::new(hexaphoto::ui::dialogs::Many::new(files, 90))));
+    h.run_steps(4);
+    shot(&mut h, "many");
+    h.get_by_label("Change 5 pictures").click();
+    let t = std::time::Instant::now();
+    loop {
+        h.run_steps(2);
+        let Some(hexaphoto::ui::dialogs::Dialog::Batch(m)) = &h.state().dialog else { panic!() };
+        if m.job.as_ref().is_some_and(|j| j.over()) { break }
+        assert!(t.elapsed().as_secs() < 30);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    h.run_steps(3);
+    shot(&mut h, "many-done");
+    for i in 0..5 { assert_eq!(image::image_dimensions(d.join(format!("Changed pictures/{i}.png"))).unwrap(), (1920, 64)) }
+    h.get_by_label("Close").click();
+    h.run_steps(3);
+    assert!(h.state().dialog.is_none());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+#[test]
 fn guide_lines_are_drawn_out_and_things_stop_there() {
     let mut h = with_doc();
     cmd(&mut h, Cmd::Rulers);

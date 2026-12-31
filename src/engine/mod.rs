@@ -1,6 +1,8 @@
 //! UI-independent image engine.
 pub mod adjust;
 pub mod anim;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub mod batch;
 pub mod blend;
 pub mod compose;
 pub mod doc;

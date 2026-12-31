@@ -105,6 +105,8 @@ pub enum Dialog {
     ColorRange { color: [f32; 3], fuzz: f32 },
     StrokeSel { width: f32, pos: usize },
     Export { fmt: usize },
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    Batch(Box<Many>),
     /// Name and format for platforms without a path-based save dialog.
     SaveName { name: String, fmt: usize, doc: usize },
     Live(Box<Live>),
@@ -114,6 +116,64 @@ pub enum Dialog {
     Message(String, String),
     Help,
     Graphics { api: crate::engine::gpu::Api, gpu: bool },
+}
+/// Settings for many pictures, and the work on them once it runs.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub struct Many { pub files: Vec<PathBuf>, pub change: crate::engine::batch::Change, smaller: bool, side: f32, pub job: Option<std::sync::Arc<crate::engine::batch::Job>> }
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+impl Many {
+    pub fn new(files: Vec<PathBuf>, quality: u8) -> Self {
+        let folder = files.first().and_then(|f| f.parent()).unwrap_or(std::path::Path::new("")).join("Changed pictures");
+        Self { files, change: crate::engine::batch::Change { quality, folder, ..Default::default() }, smaller: true, side: 1920.0, job: None }
+    }
+    fn body(&mut self, ui: &mut Ui) -> Out {
+        use crate::engine::batch::KINDS;
+        let n = self.files.len();
+        let s = if n == 1 { "" } else { "s" };
+        if let Some(j) = &self.job {
+            ui.add(egui::ProgressBar::new(j.done() as f32 / n.max(1) as f32).text(format!("{} of {n}", j.done())));
+            let failed = j.failed();
+            if !failed.is_empty() {
+                ui.colored_label(theme::ACCENT, "These could not be changed:");
+                egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| for f in &failed { ui.add(egui::Label::new(f).wrap()); });
+            }
+            ui.label("The old pictures stay as they are. The new ones are in");
+            ui.add(egui::Label::new(egui::RichText::new(self.change.folder.to_string_lossy()).weak()).wrap());
+            ui.add_space(8.0);
+            let over = j.over();
+            if ui.add(egui::Button::new(if over { "Close" } else { "Stop" }).min_size(vec2(84.0, 28.0))).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                j.stop();
+                return Out::Cancel;
+            }
+            return Out::Open;
+        }
+        ui.label(format!("{n} picture{s} chosen. Each becomes a new file; the old ones stay as they are."));
+        ui.add_space(4.0);
+        ui.checkbox(&mut self.smaller, "Make large pictures smaller");
+        egui::Grid::new("many").num_columns(2).show(ui, |ui| {
+            ui.add_enabled_ui(self.smaller, |ui| ui.label("Longest side"));
+            ui.add_enabled(self.smaller, egui::DragValue::new(&mut self.side).range(16.0..=MAX_DIM as f32).max_decimals(0).suffix(" px")).accessible_name("Longest side");
+            ui.end_row();
+            ui.label("Turn");
+            egui::ComboBox::from_id_salt("many-turn").selected_text(["Not at all", "Right", "Upside down", "Left"][self.change.turn]).show_ui(ui, |ui| for (i, t) in ["Not at all", "Right", "Upside down", "Left"].iter().enumerate() { ui.selectable_value(&mut self.change.turn, i, *t); }).response.accessible_name("Turn");
+            ui.end_row();
+            ui.label("Save as");
+            let name = |k: Option<&str>| k.map_or("Same as before".into(), str::to_uppercase);
+            egui::ComboBox::from_id_salt("many-kind").selected_text(name(self.change.kind)).show_ui(ui, |ui| for k in KINDS { ui.selectable_value(&mut self.change.kind, k, name(k)); }).response.accessible_name("Save as");
+            ui.end_row();
+            ui.label("Add to the name");
+            ui.add(egui::TextEdit::singleline(&mut self.change.add).desired_width(150.0).hint_text("nothing")).accessible_name("Add to the name");
+            ui.end_row();
+        });
+        if matches!(self.change.kind, None | Some("jpg")) { let mut q = self.change.quality as f32; if widgets::slider(ui, "JPG quality", &mut q, 1.0, 100.0, true) { self.change.quality = q as u8 } }
+        ui.horizontal(|ui| {
+            ui.label("Folder");
+            if ui.button("Choose…").clicked() && let Some(f) = rfd::FileDialog::new().pick_folder() { self.change.folder = f }
+        });
+        ui.add(egui::Label::new(egui::RichText::new(self.change.folder.to_string_lossy()).weak()).wrap());
+        self.change.side = self.smaller.then_some(self.side as u32);
+        buttons(ui, &format!("Change {n} picture{s}"))
+    }
 }
 fn num(ui: &mut Ui, name: &str, v: &mut f32, min: f32, max: f32, suffix: &str) -> bool {
     ui.label(name);
@@ -143,7 +203,7 @@ impl App {
         let rise = 16.0 * (1.0 - self.since(at, 0.2, ctx));
         let title = match &d {
             Dialog::New { .. } => "New image".into(), Dialog::ImageSize { .. } => "Image size".into(), Dialog::CanvasSize { .. } => "Canvas size".into(), Dialog::Rotate(_) => "Rotate image".into(), Dialog::Tween(_) => "Fill in between".into(),
-            Dialog::SelMod(c, _) => c.label().trim_end_matches('…').to_string(), Dialog::ColorRange { .. } => "Color range".into(), Dialog::StrokeSel { .. } => "Stroke selection".into(), Dialog::Export { .. } => "Export image".into(), Dialog::SaveName { .. } => "Save as".into(),
+            Dialog::SelMod(c, _) => c.label().trim_end_matches('…').to_string(), Dialog::ColorRange { .. } => "Color range".into(), Dialog::StrokeSel { .. } => "Stroke selection".into(), Dialog::Export { .. } => "Export image".into(), #[cfg(not(any(target_arch = "wasm32", target_os = "android")))] Dialog::Batch(_) => "Change many pictures".into(), Dialog::SaveName { .. } => "Save as".into(),
             Dialog::Live(l) => l.kind.name().into(), Dialog::ConfirmClose(_) | Dialog::ConfirmQuit => "Unsaved changes".into(), Dialog::Recover(_) => "Recover unsaved work".into(), Dialog::Message(t, _) => t.clone(), Dialog::Help => "Shortcuts and help".into(), Dialog::Graphics { .. } => "Graphics".into(),
         };
         if let Dialog::Live(l) = &mut d { l.tick(self, ctx) }
@@ -158,7 +218,7 @@ impl App {
         match out {
             Out::Open => self.dialog = Some(d),
             Out::Cancel => match &d { Dialog::Live(l) => l.cancel(self), Dialog::SaveName { .. } => self.close_after = None, _ => {} },
-            Out::Ok => self.dialog_ok(d),
+            Out::Ok => self.dialog_ok(ctx, d),
         }
     }
     fn dialog_body(&mut self, ui: &mut Ui, d: &mut Dialog) -> Out {
@@ -213,6 +273,8 @@ impl App {
                 if *fmt == 7 { ui.label("Keeps layers. Text, shapes and effects are saved as pixels."); }
                 buttons(ui, "Export…")
             }
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            Dialog::Batch(m) => m.body(ui),
             Dialog::SaveName { name, fmt, .. } => {
                 ui.label("Name");
                 ui.text_edit_singleline(name).accessible_name("Name");
@@ -289,7 +351,7 @@ impl App {
         });
         o
     }
-    fn dialog_ok(&mut self, d: Dialog) {
+    fn dialog_ok(&mut self, #[allow(unused)] ctx: &egui::Context, d: Dialog) {
         match d {
             Dialog::New { name, w, h, dpi, bg } => {
                 let b = self.bg.map(to8);
@@ -326,6 +388,12 @@ impl App {
                 if let Some(p) = rfd::FileDialog::new().add_filter(e.to_uppercase(), &crate::platform::exts(&[e])).set_file_name(format!("{stem}.{e}")).save_file() { self.save_to(self.cur, &p, self.prefs.quality, false); }
                 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
                 self.send(self.cur, &format!("{stem}.{e}"), true);
+            }
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            Dialog::Batch(mut m) => {
+                let c = ctx.clone();
+                m.job = Some(crate::engine::batch::Job::start(m.files.clone(), m.change.clone(), move || c.request_repaint()));
+                self.dialog = Some(Dialog::Batch(m));
             }
             Dialog::SaveName { name, fmt, doc } => { let n: String = name.trim().chars().map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect(); self.send(doc, &format!("{}.{}", if n.is_empty() { "Untitled" } else { &n }, save_ext(fmt)), false) }
             Dialog::Live(mut l) => { let n = l.kind.name(); l.finish(self, n) }

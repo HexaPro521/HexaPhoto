@@ -27,6 +27,8 @@ The result is a single executable that needs nothing installed. Press F1 in the 
   healing, clone, brush, pencil, eraser, bucket, gradient, smudge, blur, sharpen, dodge, burn, sponge,
   pen, text, five shapes, hand, zoom
 - **Rulers and grid**: View > Show rulers (Ctrl+R) and Show grid (Ctrl+')
+- **File > Change many pictures**: makes them smaller, turns them and saves them as another kind, all at once, as new
+  files in a folder you choose. Not in the browser or on phones, which hand out files only one by one
 - **Guide lines**: drag one out of a ruler, move it with the move tool, drag it back to remove it. What you move, select,
   crop or draw as a shape stops at them and at the edges of the image; hold Ctrl to prevent that
 - **Mirror painting**: brushes can paint the mirror image too, left and right, top and bottom, or both
