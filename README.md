@@ -27,6 +27,11 @@ The result is a single executable that needs nothing installed. Press F1 in the 
   healing, clone, brush, pencil, eraser, bucket, gradient, smudge, blur, sharpen, dodge, burn, sponge,
   pen, text, five shapes, hand, zoom
 - **Rulers and grid**: View > Show rulers (Ctrl+R) and Show grid (Ctrl+')
+- **Image > Looks**: ten ready-made looks, such as Faded film or Teal and orange. They are layers of their own, so the
+  picture stays as it is. Choose another one to compare; the group's opacity makes a look weaker.
+- **Image > Size for sharing**, **Passport photos** and **Frame**: the usual sizes, a sheet of photos to print, and edges.
+- **Image > Rotate by angle > Find the horizon** levels a photo and cuts off the empty corners.
+- **Image > Colors of the picture to swatches** takes the most important colors from a photo.
 - **File > Change many pictures**: makes them smaller, turns them and saves them as another kind, all at once, as new
   files in a folder you choose. Not in the browser or on phones, which hand out files only one by one
 - **Guide lines**: drag one out of a ruler, move it with the move tool, drag it back to remove it. What you move, select,

@@ -3,7 +3,7 @@ use super::cmd::Cmd;
 use super::dialogs::{LiveKind, sampling_combo};
 use super::icons::{self, Tool};
 use super::{App, Sheet, theme, widgets};
-use crate::engine::{adjust::{AdjKind, Adjustment}, doc::*, filters::Filter, fx::{Effect, FxKind}, params, select::Combine, text, tiles::*};
+use crate::engine::{adjust::{AdjKind, Adjustment}, doc::*, filters::Filter, fx::{Effect, FxKind}, params, ready, select::Combine, text, tiles::*};
 use eframe::egui::{self, Color32, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 
 
@@ -33,7 +33,15 @@ impl App {
             ui.menu_button("Edit", |ui| self.items(ui, &[Some(Undo), Some(Redo), None, Some(Cut), Some(Copy), Some(CopyMerged), Some(Paste), Some(Clear), None, Some(FillFg), Some(FillBg), Some(StrokeSel), Some(HealSel), None, Some(Transform)]));
             ui.menu_button("Image", |ui| {
                 ui.add_enabled_ui(has, |ui| ui.menu_button("Adjustments", |ui| for k in AdjKind::ALL { if ui.button(k.name()).clicked() { ui.close(); self.open_filter(LiveKind::Adjust(Adjustment::new(k))) } }));
-                self.items(ui, &[Some(AutoTone), Some(AutoContrast), None, Some(ImageSize), Some(CanvasSize), Some(CropSel), Some(Trim), None, Some(RotCw), Some(RotCcw), Some(Rot180), Some(RotAny), Some(FlipH), Some(FlipV)]);
+                ui.add_enabled_ui(has, |ui| ui.menu_button("Looks", |ui| {
+                    for (i, n) in ready::LOOKS.iter().enumerate() { if ui.button(*n).clicked() { ui.close(); self.set_look(Some(i)) } }
+                    ui.separator();
+                    let on = self.docs.get(self.cur).is_some_and(|s| ready::has_look(&s.doc));
+                    if ui.add_enabled(on, eframe::egui::Button::new("Remove look")).clicked() { ui.close(); self.set_look(None) }
+                }));
+                ui.add_enabled_ui(has, |ui| ui.menu_button("Size for sharing", |ui| for (n, w, h) in ready::SHARE { if ui.button(n).clicked() { ui.close(); self.fill_shape(w, h) } }));
+                ui.add_enabled_ui(has, |ui| ui.menu_button("Passport photos", |ui| for (i, p) in ready::PASSPORT.iter().enumerate() { if ui.button(p.0).clicked() { ui.close(); self.passport(i) } }));
+                self.items(ui, &[Some(AutoTone), Some(AutoContrast), Some(Colors), None, Some(ImageSize), Some(CanvasSize), Some(CropSel), Some(Trim), Some(Frame), None, Some(RotCw), Some(RotCcw), Some(Rot180), Some(RotAny), Some(FlipH), Some(FlipV)]);
             });
             ui.menu_button("Layer", |ui| {
                 self.items(ui, &[Some(LayerNew), Some(LayerDup), Some(LayerDel), None]);

@@ -15,6 +15,7 @@ pub mod io;
 pub mod paint;
 pub mod params;
 pub mod psd;
+pub mod ready;
 pub mod select;
 pub mod shape;
 pub mod text;

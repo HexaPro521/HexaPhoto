@@ -616,3 +616,33 @@ fn phones_have_a_frames_sheet() {
         assert_eq!(ds(&h).playing(), on);
     }
 }
+
+#[test]
+fn looks_frames_and_the_horizon() {
+    let mut h = with_doc();
+    h.state_mut().set_look(Some(8));
+    h.run_steps(3);
+    shot(&mut h, "look");
+    h.state_mut().set_look(Some(2));
+    cmd(&mut h, Cmd::Undo);
+    assert_eq!(ds(&h).doc.layers[1].name, "Look: Teal and orange");
+    cmd(&mut h, Cmd::Frame);
+    h.get_by_label("Instant photo").click();
+    h.run_steps(2);
+    h.get_by_label("Add frame").click();
+    h.run_steps(4);
+    assert_eq!((ds(&h).doc.w, ds(&h).doc.h), (860, 735));
+    shot(&mut h, "frame");
+    let n = h.state().prefs.swatches.len();
+    cmd(&mut h, Cmd::Colors);
+    assert!(h.state().prefs.swatches.len() > n);
+    cmd(&mut h, Cmd::RotAny);
+    h.get_by_label("Find the horizon").click();
+    h.run_steps(3);
+    shot(&mut h, "horizon");
+    h.state_mut().dialog = None;
+    h.state_mut().passport(0);
+    h.run_steps(4);
+    assert_eq!((h.state().docs.len(), ds(&h).doc.w), (2, 1772));
+    shot(&mut h, "passport");
+}

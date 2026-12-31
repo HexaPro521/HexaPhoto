@@ -21,7 +21,7 @@ cmds! {
     Undo "Undo" (C, Z), Redo "Redo" (CS, Z), Cut "Cut", Copy "Copy", CopyMerged "Copy merged", Paste "Paste", Clear "Clear" (N, Delete),
     FillFg "Fill with foreground" (A, Backspace), FillBg "Fill with background" (C, Backspace), StrokeSel "Stroke selection…", HealSel "Heal selection" (S, Delete), Transform "Free transform" (C, T),
     ImageSize "Image size…" (CA, I), CanvasSize "Canvas size…" (CA, C), CropSel "Crop to selection", Trim "Trim transparent edges",
-    RotCw "Rotate 90° clockwise", RotCcw "Rotate 90° counter-clockwise", Rot180 "Rotate 180°", RotAny "Rotate by angle…", FlipH "Flip horizontally", FlipV "Flip vertically",
+    RotCw "Rotate 90° clockwise", RotCcw "Rotate 90° counter-clockwise", Rot180 "Rotate 180°", RotAny "Rotate by angle…", FlipH "Flip horizontally", FlipV "Flip vertically", Frame "Frame…", Colors "Colors of the picture to swatches",
     AutoTone "Auto tone" (CS, L), AutoContrast "Auto contrast",
     LayerNew "New layer" (CS, N), LayerDup "Duplicate layer" (C, J), LayerDel "Delete layer", LayerGroup "Group layer" (C, G), LayerUngroup "Ungroup" (CS, G), LayerClip "Clip to layer below" (CA, G),
     LayerRaster "Rasterize layer", LayerMerge "Merge down" (C, E), LayerFlatten "Flatten image" (CS, E), LayerStamp "Stamp visible to new layer", LayerUp "Bring forward" (C, CloseBracket), LayerDown "Send backward" (C, OpenBracket),

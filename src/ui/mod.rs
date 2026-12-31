@@ -12,7 +12,7 @@ pub mod timeline;
 pub mod widgets;
 
 use crate::platform::{self, Incoming, Pick};
-use crate::engine::{adjust, blend::BlendMode, compose, doc::*, io, paint::Brush, params::Gradient, select::*, text::TextData, tiles::*, transform};
+use crate::engine::{adjust, blend::BlendMode, compose, doc::*, io, paint::Brush, params::Gradient, ready, select::*, text::TextData, tiles::*, transform};
 use canvas::{Act, TransformBox};
 use cmd::Cmd;
 use dialogs::{Dialog, LiveKind};
@@ -531,6 +531,16 @@ impl App {
     pub fn set_sel(&mut self, m: Option<Mask>, name: &str) {
         if let Some(s) = self.ds() { s.doc.sel = m.map(Arc::new); s.commit(name) }
     }
+    pub fn set_look(&mut self, n: Option<usize>) { self.edit(n.map_or("Remove look", |n| ready::LOOKS[n]), |d| ready::set_look(d, n)) }
+    pub fn fill_shape(&mut self, w: u32, h: u32) { self.edit("Size for sharing", |d| ready::fill_shape(d, w, h)) }
+    pub fn passport(&mut self, kind: usize) {
+        self.finish_modes(true);
+        let Some(s) = self.ds() else { return };
+        s.refresh();
+        let d = ready::passport(&s.comp, s.doc.w, s.doc.h, kind);
+        self.docs.push(DocState::new(d, "Passport photos".into(), None));
+        self.cur = self.docs.len() - 1;
+    }
     fn edit(&mut self, name: &str, f: impl FnOnce(&mut Document)) {
         if let Some(s) = self.ds() { f(&mut s.doc); s.touch_all(); s.commit(name) }
     }
@@ -613,7 +623,15 @@ impl App {
             RotCw => self.edit("Rotate", |d| transform::rotate90(d, true)),
             RotCcw => self.edit("Rotate", |d| transform::rotate90(d, false)),
             Rot180 => self.edit("Rotate", |d| { transform::rotate90(d, true); transform::rotate90(d, true) }),
-            RotAny => self.dialog = Some(Dialog::Rotate(0.0)),
+            RotAny => self.dialog = Some(Dialog::Rotate { a: 0.0, cut: true }),
+            Frame => self.dialog = Some(Dialog::Frame { kind: 0, size: 5.0, color: [1.0; 3] }),
+            Colors => if let Some(s) = self.ds() {
+                s.refresh();
+                let v = crate::engine::ready::palette(&s.comp, 8);
+                let n = v.len();
+                for c in v { let c = c.map(|v| v as f32 / 255.0); self.prefs.swatches.retain(|s| *s != c); self.prefs.swatches.push(c) }
+                self.say(format!("Added {n} colors to the swatches"));
+            },
             FlipH => self.edit("Flip", |d| transform::flip(d, true)),
             FlipV => self.edit("Flip", |d| transform::flip(d, false)),
             AutoTone | AutoContrast => {

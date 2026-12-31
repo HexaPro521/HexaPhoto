@@ -3,7 +3,7 @@ use super::cmd::Cmd;
 use super::icons::Tool;
 use super::state::DocState;
 use super::{App, theme, widgets};
-use crate::engine::{adjust::*, doc::*, filters::{self, Filter}, io, params, select::*, tiles::*, transform::*};
+use crate::engine::{adjust::*, doc::*, filters::{self, Filter}, io, params, ready, select::*, tiles::*, transform::*};
 use eframe::egui::{self, Key, Ui, vec2};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -99,7 +99,8 @@ pub enum Dialog {
     New { name: String, w: f32, h: f32, dpi: f32, bg: usize },
     ImageSize { w: f32, h: f32, dpi: f32, link: bool, sampling: Sampling },
     CanvasSize { w: f32, h: f32, anchor: (i32, i32) },
-    Rotate(f32),
+    Rotate { a: f32, cut: bool },
+    Frame { kind: usize, size: f32, color: [f32; 3] },
     Tween(f32),
     SelMod(Cmd, f32),
     ColorRange { color: [f32; 3], fuzz: f32 },
@@ -202,7 +203,7 @@ impl App {
         let at = *self.dialog_at.get_or_insert(self.time);
         let rise = 16.0 * (1.0 - self.since(at, 0.2, ctx));
         let title = match &d {
-            Dialog::New { .. } => "New image".into(), Dialog::ImageSize { .. } => "Image size".into(), Dialog::CanvasSize { .. } => "Canvas size".into(), Dialog::Rotate(_) => "Rotate image".into(), Dialog::Tween(_) => "Fill in between".into(),
+            Dialog::New { .. } => "New image".into(), Dialog::ImageSize { .. } => "Image size".into(), Dialog::CanvasSize { .. } => "Canvas size".into(), Dialog::Rotate { .. } => "Rotate image".into(), Dialog::Frame { .. } => "Frame".into(), Dialog::Tween(_) => "Fill in between".into(),
             Dialog::SelMod(c, _) => c.label().trim_end_matches('…').to_string(), Dialog::ColorRange { .. } => "Color range".into(), Dialog::StrokeSel { .. } => "Stroke selection".into(), Dialog::Export { .. } => "Export image".into(), #[cfg(not(any(target_arch = "wasm32", target_os = "android")))] Dialog::Batch(_) => "Change many pictures".into(), Dialog::SaveName { .. } => "Save as".into(),
             Dialog::Live(l) => l.kind.name().into(), Dialog::ConfirmClose(_) | Dialog::ConfirmQuit => "Unsaved changes".into(), Dialog::Recover(_) => "Recover unsaved work".into(), Dialog::Message(t, _) => t.clone(), Dialog::Help => "Shortcuts and help".into(), Dialog::Graphics { .. } => "Graphics".into(),
         };
@@ -253,7 +254,26 @@ impl App {
                 egui::Grid::new("anchor").spacing([3.0, 3.0]).show(ui, |ui| for y in 0..3 { for x in 0..3 { let on = *anchor == (x, y); if ui.add(egui::Button::new("").min_size(vec2(26.0, 22.0)).fill(if on { theme::ACCENT } else { theme::WELL })).accessible_name(format!("Anchor {}, {}", x + 1, y + 1)).clicked() { *anchor = (x, y) } } ui.end_row() });
                 buttons(ui, "Apply")
             }
-            Dialog::Rotate(a) => { widgets::slider(ui, "Angle (clockwise)", a, -180.0, 180.0, false); buttons(ui, "Rotate") }
+            Dialog::Rotate { a, cut } => {
+                ui.set_max_width(320.0);
+                widgets::slider(ui, "Angle (clockwise)", a, -180.0, 180.0, false);
+                if ui.button("Find the horizon").on_hover_text("Looks for long level or upright edges").clicked() {
+                    let found = self.docs.get_mut(self.cur).and_then(|s| { s.refresh(); ready::find_tilt(&s.comp, s.doc.w as usize, s.doc.h as usize) });
+                    match found {
+                        Some(0.0) => { *a = 0.0; self.say("The picture is level already") }
+                        Some(t) => { *a = t; *cut = true }
+                        None => self.say("No horizon found. Set the angle by hand"),
+                    }
+                }
+                ui.checkbox(cut, "Cut off the empty corners");
+                buttons(ui, "Rotate")
+            }
+            Dialog::Frame { kind, size, color } => {
+                ui.horizontal_wrapped(|ui| for (i, n) in ready::FRAMES.iter().enumerate() { ui.selectable_value(kind, i, *n); });
+                widgets::slider(ui, "Width in % of the picture", size, 0.5, 30.0, false);
+                ui.horizontal(|ui| { widgets::rgb(ui, color); ui.label("Color"); });
+                buttons(ui, "Add frame")
+            }
             Dialog::Tween(n) => {
                 ui.set_max_width(320.0);
                 widgets::slider(ui, "New frames", n, 1.0, 60.0, true);
@@ -365,7 +385,8 @@ impl App {
             Dialog::ImageSize { w, h, .. } | Dialog::CanvasSize { w, h, .. } if io::check_size(w as u32, h as u32).is_err() => self.say("That size is more than this device can edit"),
             Dialog::ImageSize { w, h, dpi, sampling, .. } => if let Some(s) = self.ds() { if (w as u32, h as u32) != (s.doc.w, s.doc.h) { resize(&mut s.doc, w as u32, h as u32, sampling) } s.doc.dpi = dpi; s.touch_all(); s.commit("Image size") },
             Dialog::CanvasSize { w, h, anchor } => if let Some(s) = self.ds() { let f = |new: f32, old: u32, a: i32| -((new as i32 - old as i32) * a / 2); let (x, y) = (f(w, s.doc.w, anchor.0), f(h, s.doc.h, anchor.1)); set_canvas(&mut s.doc, x, y, w as u32, h as u32); s.touch_all(); s.commit("Canvas size") },
-            Dialog::Rotate(a) => if a != 0.0 && let Some(s) = self.ds() { rotate_any(&mut s.doc, a); s.touch_all(); s.commit("Rotate") },
+            Dialog::Rotate { a, cut } => if a != 0.0 && let Some(s) = self.ds() { if cut { ready::straighten(&mut s.doc, a) } else { rotate_any(&mut s.doc, a) } s.touch_all(); s.commit("Rotate") },
+            Dialog::Frame { kind, size, color } => if let Some(s) = self.ds() { ready::frame(&mut s.doc, kind, size, color.map(to8)); s.touch_all(); s.commit("Frame") },
             Dialog::Tween(n) => { let ok = self.ds().is_some_and(|s| s.doc.tween(n as usize)); if ok { if let Some(s) = self.ds() { s.touch_all(); s.commit("Fill in between") } } else { self.say(format!("An animation can have up to {} frames", crate::engine::anim::MAX_FRAMES)) } }
             Dialog::SelMod(c, v) => if let Some(m) = self.ds().and_then(|s| s.doc.sel.clone()) {
                 let m = match c { Cmd::SelFeather => m.feather(v), Cmd::SelGrow => m.expand(v), Cmd::SelShrink => m.contract(v), Cmd::SelBorder => m.border(v), _ => m.smooth(v) };

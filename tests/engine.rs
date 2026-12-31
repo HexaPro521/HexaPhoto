@@ -1,4 +1,4 @@
-use hexaphoto::engine::{adjust::*, blend::*, compose::*, doc::*, filters::*, fx::*, heal, io, paint::*, params, psd, select::*, shape::*, text::*, tiles::*, transform::*};
+use hexaphoto::engine::{adjust::*, blend::*, compose::*, doc::*, filters::*, fx::*, heal, io, paint::*, params, psd, ready, select::*, shape::*, text::*, tiles::*, transform::*};
 use std::sync::Arc;
 
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -503,4 +503,78 @@ fn animations_survive_every_file_format() {
     let (b, _) = io::encode_as(&mut d, "png", 90, false).unwrap();
     assert!(!io::decode(&b, std::path::Path::new("a.png")).unwrap().animated());
     assert!(io::encode(&mut d, "psd", 90).unwrap().1.iter().any(|n| n.contains("Animation")));
+}
+#[test]
+fn looks_leave_the_picture_alone_and_replace_each_other() {
+    let mut d = photo(64, 48);
+    let plain = px(&mut d, 20, 20);
+    let mut seen = vec![plain];
+    for i in 0..ready::LOOKS.len() {
+        ready::set_look(&mut d, Some(i));
+        assert_eq!(d.layers.len(), 2, "{i}");
+        let p = px(&mut d, 20, 20);
+        assert!(!seen.contains(&p), "{} looks like another", ready::LOOKS[i]);
+        seen.push(p);
+    }
+    assert!(ready::has_look(&d));
+    ready::set_look(&mut d, None);
+    assert!(px(&mut d, 20, 20) == plain && d.layers.len() == 1);
+}
+#[test]
+fn frames_go_around_the_picture() {
+    for k in 0..3 {
+        let mut d = photo(200, 100);
+        let (a, b) = (px(&mut d, 0, 0), px(&mut d, 199, 99));
+        ready::frame(&mut d, k, 10.0, [250, 250, 250]);
+        assert_eq!((d.w, d.h), (220, if k == 2 { 145 } else { 120 }));
+        assert_eq!((px(&mut d, 10, 10), px(&mut d, 209, 109)), (a, b));
+        for (x, y) in [(0, 0), (9, 50), (210, 50), (100, 110)] { assert_eq!(px(&mut d, x, y), [250, 250, 250, 255], "{k} {x} {y}") }
+        let line = (0..10).any(|x| px(&mut d, x, 50)[0] < 200);
+        assert_eq!(line, k == 1);
+    }
+}
+#[test]
+fn a_tilted_horizon_is_found_and_levelled() {
+    for tilt in [-9.0f32, -3.5, 2.0, 7.0] {
+        let k = tilt.to_radians().tan();
+        let v: Vec<[u8; 4]> = (0..600 * 400).map(|i| { let (x, y) = ((i % 600) as f32 - 300.0, (i / 600) as f32 - 200.0); if y > x * k { [40, 90, 50, 255] } else { [150, 190, 240, 255] } }).collect();
+        let a = ready::find_tilt(&v, 600, 400).unwrap();
+        assert!((a + tilt).abs() < 0.6, "{tilt}: {a}");
+        let mut d = Document::from_pixels(600, 400, &v, "sea");
+        ready::straighten(&mut d, a);
+        let (w, h) = (d.w as i32, d.h as i32);
+        assert!(w > 400 && h > 250, "{w} {h}");
+        for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] { assert_eq!(px(&mut d, x, y)[3], 255, "{tilt} {x} {y}") }
+        let edge = |d: &mut Document, x| (0..h).find(|y| px(d, x, *y)[2] < 150).unwrap();
+        let (l, r) = (edge(&mut d, 3), edge(&mut d, w - 4));
+        assert!((l - r).abs() <= 5, "{tilt} turned {a}: {l} {r}");
+    }
+    assert_eq!(ready::find_tilt(&vec![[90, 90, 90, 255]; 10_000], 100, 100), None);
+    // Noise and round things have no direction.
+    let mut r = 7u32;
+    let noise: Vec<[u8; 4]> = (0..300 * 200).map(|_| { r = r.wrapping_mul(1664525).wrapping_add(1013904223); let v = (r >> 24) as u8; [v, v, v, 255] }).collect();
+    assert_eq!(ready::find_tilt(&noise, 300, 200), None);
+    let round: Vec<[u8; 4]> = (0..300 * 300).map(|i| if (i % 300 - 150i32).pow(2) + (i / 300 - 150i32).pow(2) < 90 * 90 { RED } else { BLUE }).collect();
+    let a = ready::find_tilt(&round, 300, 300);
+    assert!(a.is_none_or(|a| a.abs() < 0.3), "{a:?}");
+}
+#[test]
+fn colors_sizes_and_passport_photos() {
+    let v: Vec<[u8; 4]> = (0..900).map(|i| if i < 400 { RED } else if i < 800 { BLUE } else { [255, 255, 255, 255] }).collect();
+    assert_eq!(ready::palette(&v, 8), [[0, 0, 255], [255, 0, 0], [255, 255, 255]]);
+    assert!(ready::palette(&[[0; 4]; 9], 8).is_empty());
+    for (n, w, h) in ready::SHARE {
+        let mut d = photo(640, 480);
+        ready::fill_shape(&mut d, w, h);
+        assert_eq!((d.w, d.h), (w, h), "{n}");
+        for (x, y) in [(0, 0), (w - 1, h - 1)] { assert_eq!(px(&mut d, x as i32, y as i32)[3], 255, "{n}") }
+    }
+    let flat = vec![RED; 300 * 500];
+    for (k, n) in [(0, 8), (1, 6)] {
+        let mut d = ready::passport(&flat, 300, 500, k);
+        d.prepare();
+        let red = composite(&d, d.rect()).iter().filter(|p| **p == RED).count();
+        let (_, (w, h), size, _) = ready::PASSPORT[k];
+        assert_eq!(((d.w, d.h), d.dpi, red), (size, 300.0, n * ((w - 2) * (h - 2)) as usize));
+    }
 }

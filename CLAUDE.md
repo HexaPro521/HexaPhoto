@@ -5,6 +5,7 @@ It is one of the Hexa apps, which look and work alike. `README.md` says what it 
 
 ## Code
 - `src/engine`: the image engine, without any interface: tiles, compositing, painting, filters, files.
+- `src/engine/ready.rs`: looks, frames, the horizon, sizes for sharing, passport photos.
 - `src/engine/gpu`: the same compositing and filters as shaders. The processor code defines the correct result.
 - `src/ui`: the interface. `src/platform.rs`: what differs between systems. `web/`, `android/`: those versions.
 
