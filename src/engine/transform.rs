@@ -135,6 +135,8 @@ fn remap(d: &mut Document, nw: u32, nh: u32, to: impl Fn(IRect) -> IRect, from: 
     (d.w, d.h, d.sel) = (nw, nh, None);
 }
 pub fn flip(d: &mut Document, horizontal: bool) {
+    let (axis, long) = if horizontal { (0, d.w as f32) } else { (1, d.h as f32) };
+    d.guides[axis].iter_mut().for_each(|g| *g = long - *g);
     let (w, h) = (d.w as i32, d.h as i32);
     if horizontal {
         remap(d, d.w, d.h, |r| IRect::new(w - r.x1, r.y0, w - r.x0, r.y1), |x, y| (w - 1 - x, y));
@@ -145,6 +147,10 @@ pub fn flip(d: &mut Document, horizontal: bool) {
     }
 }
 pub fn rotate90(d: &mut Document, clockwise: bool) {
+    let (w, h) = (d.w as f32, d.h as f32);
+    let [up, flat] = std::mem::take(&mut d.guides);
+    let turn = |v: Vec<f32>, long: f32, back: bool| v.into_iter().map(|g| if back { long - g } else { g }).collect();
+    d.guides = [turn(flat, h, clockwise), turn(up, w, !clockwise)];
     let (w, h) = (d.w as i32, d.h as i32);
     if clockwise {
         remap(d, d.h, d.w, |r| IRect::new(h - r.y1, r.x0, h - r.y0, r.x1), |x, y| (y, h - 1 - x));
@@ -156,11 +162,15 @@ pub fn rotate90(d: &mut Document, clockwise: bool) {
 }
 /// Changes the canvas; `(x, y)` is the new origin in old coordinates.
 pub fn set_canvas(d: &mut Document, x: i32, y: i32, w: u32, h: u32) {
+    for (v, by) in d.guides.iter_mut().zip([x, y]) {
+        v.iter_mut().for_each(|g| *g -= by as f32);
+    }
     d.layers.iter_mut().for_each(|l| l.translate(-x, -y));
     (d.w, d.h, d.sel) = (w.clamp(1, MAX_DIM), h.clamp(1, MAX_DIM), None);
 }
 /// Rotates the image by any angle, enlarging the canvas to fit.
 pub fn rotate_any(d: &mut Document, deg: f32) {
+    d.guides = Default::default();
     let (s, c) = deg.to_radians().sin_cos();
     let (w, h) = (d.w as f32, d.h as f32);
     let (nw, nh) = ((w * c.abs() + h * s.abs()).round().max(1.0), (w * s.abs() + h * c.abs()).round().max(1.0));
@@ -170,6 +180,9 @@ pub fn rotate_any(d: &mut Document, deg: f32) {
     (d.w, d.h, d.sel) = (nw as u32, nh as u32, None);
 }
 pub fn resize(d: &mut Document, w: u32, h: u32, sampling: Sampling) {
+    for (v, k) in d.guides.iter_mut().zip([w as f32 / d.w as f32, h as f32 / d.h as f32]) {
+        v.iter_mut().for_each(|g| *g = (*g * k).round());
+    }
     let (w, h) = (w.clamp(1, MAX_DIM), h.clamp(1, MAX_DIM));
     let (kx, ky) = (w as f32 / d.w as f32, h as f32 / d.h as f32);
     let k = (kx * ky).sqrt();

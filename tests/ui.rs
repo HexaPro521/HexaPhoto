@@ -197,6 +197,45 @@ fn rulers_can_be_shown() {
 }
 
 #[test]
+fn guide_lines_are_drawn_out_and_things_stop_there() {
+    let mut h = with_doc();
+    cmd(&mut h, Cmd::Rulers);
+    let r: eframe::egui::Rect = h.ctx.data(|d| d.get_temp(eframe::egui::Id::unique("canvas-rect"))).unwrap();
+    let corner = ds(&h).to_doc(r, 1.0, r.min + vec2(6.0, 6.0));
+    drag(&mut h, (corner[0], 300.0), (250.0, 320.0));
+    drag(&mut h, (300.0, corner[1]), (320.0, 130.0));
+    assert_eq!(ds(&h).doc.guides, [vec![250.0], vec![130.0]]);
+    assert_eq!(ds(&h).hist.len(), 3);
+    // A shape begins and ends on lines that are near.
+    pick(&mut h, Tool::RectShape);
+    drag(&mut h, (252.0, 128.0), (398.0, 298.0));
+    let Some(LayerKind::Shape(s)) = ds(&h).doc.active().map(|l| l.kind.clone()) else { panic!() };
+    assert_eq!((s.p0, s.p1), ([250.0, 130.0], [400.0, 300.0]));
+    // Moved away, its left edge finds the line again. With Ctrl it goes where it is put.
+    pick(&mut h, Tool::Move);
+    let left = |h: &Harness<App>| { let b = ds(h).doc.active().unwrap().bounds(); (b.x0, b.y0) };
+    let was = left(&h);
+    drag(&mut h, (330.0, 220.0), (460.0, 270.0));
+    assert_eq!(left(&h), (was.0 + 130, was.1 + 50));
+    drag(&mut h, (460.0, 270.0), (333.0, 223.0));
+    assert_eq!(left(&h), was);
+    shot(&mut h, "guides");
+    // The line itself moves too, and goes when it is taken back to the ruler.
+    drag(&mut h, (250.0, 500.0), (200.0, 500.0));
+    assert_eq!(ds(&h).doc.guides[0], [200.0]);
+    cmd(&mut h, Cmd::Undo);
+    assert_eq!(ds(&h).doc.guides[0], [250.0]);
+    drag(&mut h, (250.0, 500.0), (corner[0], 500.0));
+    assert!(ds(&h).doc.guides[0].is_empty());
+    // They turn with the image and are kept in the file.
+    cmd(&mut h, Cmd::RotCw);
+    assert_eq!(ds(&h).doc.guides, [vec![470.0], vec![]]);
+    let b = hexaphoto::engine::io::encode_native(&ds(&h).doc).unwrap();
+    assert_eq!(hexaphoto::engine::io::decode_native(&b).unwrap().guides, ds(&h).doc.guides);
+    cmd(&mut h, Cmd::GuidesDel);
+    assert!(ds(&h).doc.guides.iter().all(Vec::is_empty));
+}
+#[test]
 fn closing_modified_image_asks_first() {
     let mut h = with_doc();
     cmd(&mut h, Cmd::LayerNew);

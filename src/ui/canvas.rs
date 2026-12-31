@@ -16,8 +16,11 @@ pub enum Act {
     Drag { a: P, b: P },
     Lasso(Vec<P>),
     Quick(Mask),
-    Move { id: u64, start: P, done: [i32; 2] },
-    MovePixels { base: Pixels, lift: Pixels, sel: Arc<Mask>, start: P, done: [i32; 2] },
+    /// `from` is the box it had on the image.
+    Move { id: u64, start: P, done: [i32; 2], from: [f32; 4] },
+    MovePixels { base: Pixels, lift: Pixels, sel: Arc<Mask>, start: P, done: [i32; 2], from: [f32; 4] },
+    /// A guide line, upright (0) or lying (1), by its number.
+    Guide { axis: usize, i: usize },
     Crop { edge: [i32; 2], start: P, orig: [f32; 4] },
     Transform { h: Handle, start: P, quad: Quad },
     Pen { i: usize },
@@ -100,7 +103,40 @@ impl TransformBox {
     }
 }
 
+/// How far to go so that one of `at` lies on one of `to`, if that is near.
+fn pull(at: &[f32], to: &[f32], near: f32) -> f32 {
+    at.iter().flat_map(|a| to.iter().map(move |t| t - a)).filter(|d| d.abs() <= near).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(0.0)
+}
+fn edges(r: IRect) -> [f32; 4] { [r.x0 as f32, r.y0 as f32, r.x1 as f32, r.y1 as f32] }
+
 impl App {
+    /// The lines that things stop at. Without `image`, only guide lines count.
+    fn lines(&self, axis: usize, image: bool) -> Vec<f32> {
+        let d = &self.docs[self.cur].doc;
+        let mut v = d.guides[axis].clone();
+        if image { let long = [d.w, d.h][axis] as f32; v.extend([0.0, long / 2.0, long]) }
+        v
+    }
+    fn snaps(&self, m: egui::Modifiers) -> Option<f32> {
+        (self.prefs.snap && !m.command).then(|| if self.touch { 12.0 } else { 6.0 } * self.ppp / self.docs[self.cur].zoom.max(0.01))
+    }
+    /// A point, on a line if one is near.
+    fn snap_point(&self, d: P, m: egui::Modifiers) -> P {
+        let Some(near) = self.snaps(m) else { return d };
+        [0, 1].map(|a| d[a] + pull(&[d[a]], &self.lines(a, true), near))
+    }
+    /// How far to move a box: its edges and its middle stop at lines.
+    fn snap_box(&self, from: [f32; 4], by: P, m: egui::Modifiers) -> P {
+        let Some(near) = self.snaps(m) else { return by };
+        if from[2] <= from[0] || from[3] <= from[1] { return by }
+        [0, 1].map(|a| {
+            let (lo, hi) = (from[a] + by[a], from[a + 2] + by[a]);
+            let long = { let d = &self.docs[self.cur].doc; [d.w, d.h][a] as f32 };
+            // What fills the image would always hang on its edges.
+            by[a] + pull(&[lo, (lo + hi) / 2.0, hi], &self.lines(a, hi - lo < long * 0.98), near)
+        })
+    }
+
     pub fn begin_transform(&mut self) {
         if self.transform.is_some() { return }
         let r = (|| {
@@ -245,6 +281,15 @@ impl App {
             if self.opts.mirror[0] { p.vline(ir.center().x, ir.y_range(), line); }
             if self.opts.mirror[1] { p.hline(ir.x_range(), ir.center().y, line); }
         }
+        let s = &self.docs[self.cur];
+        for (axis, v) in s.doc.guides.iter().enumerate() {
+            for (i, g) in v.iter().enumerate() {
+                let q = s.to_screen(r, ppp, [*g; 2]);
+                let held = matches!(self.act, Act::Guide { axis: a, i: k } if (a, k) == (axis, i));
+                let l = Line::new(if held { 2.0 } else { 1.0 }, theme::ACCENT);
+                if axis == 0 { p.vline(q.x, r.y_range(), l); } else { p.hline(r.x_range(), q.y, l); }
+            }
+        }
         self.overlays(ui, &p, r, ppp);
         self.cursor_overlay(ui, &resp, &p, r, ppp);
         if self.rulers { rulers(ui, &p, r, &self.docs[self.cur], ppp) }
@@ -307,6 +352,19 @@ impl App {
         let s = &self.docs[self.cur];
         let d = s.to_doc(r, ppp, q);
         let pan = space || self.tool == Tool::Hand || ctx.input(|i| i.pointer.middle_down());
+        // Rulers hand out guide lines.
+        if self.rulers && resp.contains_pointer() && matches!(self.act, Act::None) && self.held.is_none() && self.transform.is_none() && ctx.input(|i| i.pointer.primary_pressed()) {
+            let wide = if self.touch { RULER + 8.0 } else { RULER };
+            let axis = match (q.x < r.left() + wide, q.y < r.top() + wide) { (true, false) => Some(0), (false, true) => Some(1), _ => None };
+            if let Some(axis) = axis && let Some(s) = self.ds() {
+                s.flush();
+                s.doc.guides[axis].push(d[axis].round());
+                let i = s.doc.guides[axis].len() - 1;
+                self.act = Act::Guide { axis, i };
+                ctx.request_repaint();
+                return;
+            }
+        }
         let pressed = resp.contains_pointer() && ctx.input(|i| i.pointer.primary_pressed() || i.pointer.button_pressed(PointerButton::Middle));
         let released = ctx.input(|i| i.pointer.any_released());
         if let Some((p, t)) = self.held {
@@ -330,7 +388,16 @@ impl App {
             let path: Vec<P> = if matches!(self.act, Act::Stroke(_) | Act::Lasso(_)) { ctx.input(|i| i.events.iter().filter_map(|e| if let egui::Event::PointerMoved(q) = e { Some(*q) } else { None }).collect::<Vec<_>>()).into_iter().map(|q| self.docs[self.cur].to_doc(r, ppp, q)).collect() } else { vec![d] };
             let delta = ctx.input(|i| i.pointer.delta());
             if matches!(self.act, Act::Pan) { let s = &mut self.docs[self.cur]; s.pan += delta; (s.fit, s.glide) = (false, None) } else { for q in path { self.drag(q, mods) } }
-            if released { self.release(mods) }
+            if released && let Act::Guide { axis, i } = self.act {
+                self.act = Act::None;
+                // Taken off the image or back to the ruler, it goes.
+                let ruler = if self.rulers { RULER } else { 0.0 };
+                let off = if axis == 0 { q.x < r.left() + ruler } else { q.y < r.top() + ruler } || !r.contains(q);
+                let s = &mut self.docs[self.cur];
+                let at = s.doc.guides[axis][i];
+                if off || at < 0.0 || at > [s.doc.w, s.doc.h][axis] as f32 { s.doc.guides[axis].remove(i); }
+                if s.hist[s.idx].1.guides != s.doc.guides { s.commit("Guide line") }
+            } else if released { self.release(mods) }
             ctx.request_repaint();
         }
     }
@@ -344,7 +411,7 @@ impl App {
                 // Undo whatever the first finger had begun.
                 match std::mem::replace(&mut self.act, Act::None) {
                     Act::Transform { quad, .. } => { if let Some(t) = &mut self.transform { t.quad = quad } self.preview_transform(false) }
-                    Act::Stroke(_) | Act::Move { .. } | Act::MovePixels { .. } => self.docs[self.cur].revert_live(),
+                    Act::Guide { .. } | Act::Stroke(_) | Act::Move { .. } | Act::MovePixels { .. } => self.docs[self.cur].revert_live(),
                     Act::Crop { orig, .. } => self.crop = Some(orig),
                     _ => {}
                 }
@@ -387,7 +454,14 @@ impl App {
     fn press(&mut self, ctx: &egui::Context, d: P, m: egui::Modifiers, _double: bool) {
         if self.transform.is_some() { let h = self.hit_transform(d); let quad = self.transform.as_ref().map(|t| t.quad).unwrap_or_default(); self.act = Act::Transform { h, start: d, quad }; return }
         let (w, h) = { let s = &self.docs[self.cur].doc; (s.w as i32, s.h as i32) };
+        // Existing guide lines are moved with the move tool.
+        if self.tool == Tool::Move && !m.alt {
+            let near = if self.touch { 12.0 } else { 4.0 } * self.ppp / self.docs[self.cur].zoom.max(0.01);
+            let hit = |a: usize| self.docs[self.cur].doc.guides[a].iter().position(|g| (g - d[a]).abs() <= near);
+            if let Some((axis, i)) = (0..2).find_map(|a| hit(a).map(|i| (a, i))) { self.act = Act::Guide { axis, i }; return }
+        }
         let (x, y) = (d[0].floor() as i32, d[1].floor() as i32);
+        let on_line = if self.tool.is_shape() || matches!(self.tool, Tool::Marquee | Tool::Ellipse | Tool::Crop) { self.snap_point(d, m) } else { d };
         let inside = x >= 0 && y >= 0 && x < w && y < h;
         let t = self.tool;
         if t.is_select() { self.how = match (m.shift, m.alt) { (true, true) => Combine::Intersect, (true, _) => Combine::Add, (_, true) => Combine::Subtract, _ => self.opts.combine } }
@@ -396,8 +470,8 @@ impl App {
             Tool::Hand => self.act = Act::Pan,
             Tool::Zoom => self.act = Act::Drag { a: d, b: d },
             Tool::Eyedropper => { self.sample_color(d, m.alt); self.act = Act::Drag { a: d, b: d } }
-            Tool::Marquee | Tool::Ellipse | Tool::Gradient => self.act = Act::Drag { a: d, b: d },
-            _ if t.is_shape() => self.act = Act::Drag { a: d, b: d },
+            Tool::Marquee | Tool::Ellipse | Tool::Gradient => self.act = Act::Drag { a: on_line, b: on_line },
+            _ if t.is_shape() => self.act = Act::Drag { a: on_line, b: on_line },
             Tool::Lasso => self.act = Act::Lasso(vec![d]),
             Tool::PolyLasso => { let tol = self.reach() / self.docs[self.cur].zoom; if self.poly.len() > 2 && len(sub(self.poly[0], d)) < tol { self.close_poly() } else { self.poly.push(d) } }
             Tool::Wand if inside => { let px = self.source_px(); let m = Mask::wand(&px, w, h, x, y, self.opts.tolerance as i32, self.opts.contiguous); self.combine(m) }
@@ -408,7 +482,7 @@ impl App {
                 let c = self.crop.unwrap_or([0.0, 0.0, w as f32, h as f32]);
                 let e = [if (d[0] - c[0]).abs() < tol { -1 } else if (d[0] - c[2]).abs() < tol { 1 } else { 0 }, if (d[1] - c[1]).abs() < tol { -1 } else if (d[1] - c[3]).abs() < tol { 1 } else { 0 }];
                 let hit = d[0] > c[0] - tol && d[0] < c[2] + tol && d[1] > c[1] - tol && d[1] < c[3] + tol;
-                if hit && (self.crop.is_some() || e != [0, 0]) { self.crop = Some(c); self.act = Act::Crop { edge: e, start: d, orig: c } } else { self.crop = Some([d[0], d[1], d[0], d[1]]); self.act = Act::Crop { edge: [2, 2], start: d, orig: [d[0], d[1], d[0], d[1]] } }
+                if hit && (self.crop.is_some() || e != [0, 0]) { self.crop = Some(c); self.act = Act::Crop { edge: e, start: d, orig: c } } else { let d = on_line; self.crop = Some([d[0], d[1], d[0], d[1]]); self.act = Act::Crop { edge: [2, 2], start: d, orig: [d[0], d[1], d[0], d[1]] } }
             }
             Tool::Move => self.press_move(d, m),
             Tool::Text => {
@@ -445,11 +519,13 @@ impl App {
             let (mut base, lift) = split(px, Some(&sel), l.ox, l.oy);
             if lift.content_bounds().is_empty() { return self.say("The selection is empty on this layer") }
             if m.alt { base = px.clone() }
-            self.act = Act::MovePixels { base, lift, sel, start: d, done: [0, 0] };
+            let from = edges(lift.content_bounds().shift(l.ox, l.oy));
+            self.act = Act::MovePixels { base, lift, sel, start: d, done: [0, 0], from };
             return;
         }
         if m.alt { let a = s.doc.active; s.doc.duplicate(a); }
-        self.act = Act::Move { id: s.doc.active, start: d, done: [0, 0] };
+        let from = s.doc.active().map(|l| edges(l.bounds())).unwrap_or_default();
+        self.act = Act::Move { id: s.doc.active, start: d, done: [0, 0], from };
     }
     fn press_pen(&mut self, d: P, m: egui::Modifiers) {
         let tol = self.reach() / self.docs[self.cur].zoom;
@@ -515,7 +591,25 @@ impl App {
     fn drag(&mut self, d: P, m: egui::Modifiers) {
         let pr = self.pressure;
         let size = self.brush_size();
+        // Where the pointer counts as being, so that what it carries stops at lines.
+        let d = match &self.act {
+            Act::Move { start, from, .. } | Act::MovePixels { start, from, .. } => add(*start, self.snap_box(*from, sub(d, *start), m)),
+            Act::Transform { h: Handle::Move, start, quad } => {
+                let f = |i: usize, k: fn(f32, f32) -> f32| quad.iter().map(|p| p[i]).reduce(k).unwrap_or(0.0);
+                add(*start, self.snap_box([f(0, f32::min), f(1, f32::min), f(0, f32::max), f(1, f32::max)], sub(d, *start), m))
+            }
+            Act::Drag { .. } if self.tool.is_shape() || matches!(self.tool, Tool::Marquee | Tool::Ellipse) => self.snap_point(d, m),
+            Act::Crop { edge: [0, 0], start, orig } => add(*start, self.snap_box(*orig, sub(d, *start), m)),
+            Act::Crop { edge: [2, 2], .. } => self.snap_point(d, m),
+            Act::Crop { edge, start, orig } => {
+                // The edge itself stops, not the pointer that holds it.
+                let at = [0, 1].map(|a| match edge[a] { -1 => orig[a], 1 => orig[a + 2], _ => start[a] });
+                sub(add(self.snap_point(sub(add(at, d), *start), m), *start), at)
+            }
+            _ => d,
+        };
         match &mut self.act {
+            Act::Guide { axis, i } => { let (axis, i) = (*axis, *i); if let Some(g) = self.docs[self.cur].doc.guides[axis].get_mut(i) { *g = d[axis].round() } }
             Act::Stroke(st) => { let s = &mut self.docs[self.cur]; let r = st.to(&mut s.doc, d, pr); s.touch_layer(r); self.last_stroke = Some((s.key, d)) }
             Act::Drag { a, b } => {
                 *b = d;
@@ -528,13 +622,13 @@ impl App {
             }
             Act::Lasso(v) => if v.last().is_none_or(|l| len(sub(*l, d)) > 0.5) { v.push(d) },
             Act::Quick(q) => { let s = &self.docs[self.cur]; quick(&s.comp, q, d, size) }
-            Act::Move { id, start, done } => {
+            Act::Move { id, start, done, .. } => {
                 let mut v = sub(d, *start);
                 if m.shift { if v[0].abs() > v[1].abs() { v[1] = 0.0 } else { v[0] = 0.0 } }
                 let n = [v[0].round() as i32, v[1].round() as i32];
                 if n != *done { let s = &mut self.docs[self.cur]; if let Some(l) = s.doc.layer_mut(*id) { l.translate(n[0] - done[0], n[1] - done[1]) } *done = n; s.touch_all() }
             }
-            Act::MovePixels { base, lift, sel, start, done } => {
+            Act::MovePixels { base, lift, sel, start, done, .. } => {
                 let v = sub(d, *start);
                 let n = [v[0].round() as i32, v[1].round() as i32];
                 if n == *done { return }
@@ -785,8 +879,9 @@ fn ants(p: &egui::Painter, r: Rect, v: &[[[i32; 2]; 2]], to: impl Fn(P) -> Pos2,
     p.extend(out);
 }
 /// Pixels of the image along the top and the left, with the place of the pointer.
+const RULER: f32 = 18.0;
 fn rulers(ui: &Ui, p: &egui::Painter, r: Rect, s: &super::state::DocState, ppp: f32) {
-    const WIDE: f32 = 18.0;
+    const WIDE: f32 = RULER;
     let v = ui.visuals();
     let (line, font) = (Line::new(1.0, v.weak_text_color()), egui::FontId::proportional(9.5));
     // Numbers are at least this far apart: 1, 2, 5, 10, 20 and so on.

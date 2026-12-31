@@ -38,12 +38,14 @@ pub struct Prefs {
     pub onion: bool,
     /// Interface animations; unset follows the system.
     pub motion: Option<bool>,
+    /// Things that are moved stop at guide lines and at the edges of the image.
+    pub snap: bool,
 }
 pub fn read_prefs(dir: &Path) -> Prefs { std::fs::read(dir.join("prefs.bin")).ok().and_then(|b| rmp_serde::from_slice(&b).ok()).unwrap_or_default() }
 impl Default for Prefs {
     fn default() -> Self {
         let s = |v: u32| [(v >> 16) as u8, (v >> 8) as u8, v as u8].map(|c| c as f32 / 255.0);
-        Self { brushes: HashMap::new(), recent: vec![], quality: 90, api: Default::default(), gpu: true, onion: false, motion: None, swatches: [0x000000, 0x4a4a4a, 0x9a9a9a, 0xffffff, 0xb3261e, 0xe8743b, 0xe8a33d, 0xf2d35b, 0x6b9b4b, 0x2f7d6b, 0x3b8fc4, 0x2b4c9b, 0x6a4aa5, 0xb0508c, 0x7a5236, 0xe8c9a8].map(s).to_vec() }
+        Self { brushes: HashMap::new(), recent: vec![], quality: 90, api: Default::default(), gpu: true, onion: false, motion: None, snap: true, swatches: [0x000000, 0x4a4a4a, 0x9a9a9a, 0xffffff, 0xb3261e, 0xe8743b, 0xe8a33d, 0xf2d35b, 0x6b9b4b, 0x2f7d6b, 0x3b8fc4, 0x2b4c9b, 0x6a4aa5, 0xb0508c, 0x7a5236, 0xe8c9a8].map(s).to_vec() }
     }
 }
 /// Options shown in the bar above the canvas.
@@ -534,7 +536,7 @@ impl App {
     }
     pub fn enabled(&self, c: Cmd) -> bool {
         use Cmd::*;
-        let Some(s) = self.docs.get(self.cur) else { return matches!(c, New | Open | AddFont | Quit | Paste | Help | Graphics | Motion | Panels | SwapColors | ResetColors | Grid | Rulers) };
+        let Some(s) = self.docs.get(self.cur) else { return matches!(c, New | Open | AddFont | Quit | Paste | Help | Graphics | Motion | Panels | SwapColors | ResetColors | Grid | Rulers | Snap) };
         let l = s.doc.active();
         match c {
             Undo => s.idx > 0 || s.pending.is_some(), Redo => s.idx + 1 < s.hist.len(),
@@ -549,6 +551,7 @@ impl App {
             Play | FrameDel | FramePrev | FrameNext | FrameTween | FrameReverse => s.doc.animated(),
             FrameLeft => s.doc.anim.frame > 0, FrameRight => s.doc.anim.frame + 1 < s.doc.anim.len(),
             FramesFromLayers => s.doc.layers.iter().filter(|l| !l.is_adjust()).count() > 1,
+            GuidesDel => s.doc.guides.iter().any(|v| !v.is_empty()),
             FrameFlatten | AnimDel => !s.doc.anim.is_empty(), LayerAllFrames => l.is_some() && s.doc.animated(),
             _ => true,
         }
@@ -557,7 +560,7 @@ impl App {
         use Cmd::*;
         if !self.enabled(c) { return }
         // Commands act on settled state, except those that only change the view.
-        if !matches!(c, ZoomIn | ZoomOut | Fit | Actual | Grid | Rulers | Panels | Timeline | Onion | Motion | SwapColors | ResetColors | Help | Graphics | AddFont | Undo | Play) {
+        if !matches!(c, ZoomIn | ZoomOut | Fit | Actual | Grid | Rulers | Snap | Panels | Timeline | Onion | Motion | SwapColors | ResetColors | Help | Graphics | AddFont | Undo | Play) {
             if let Some(s) = self.ds() { s.stop() }
             self.commit_transform();
             if let Some(s) = self.ds() { s.flush() }
@@ -659,7 +662,10 @@ impl App {
             ZoomIn | ZoomOut | Actual => self.act = Act::ZoomTo(match c { ZoomIn => 1.5, ZoomOut => 1.0 / 1.5, _ => 0.0 }),
             Fit => if let Some(s) = self.ds() { s.fit = true; self.glide = true },
             Grid => self.grid = !self.grid,
-            Rulers => self.rulers = !self.rulers,
+            Rulers => { self.rulers = !self.rulers; if self.rulers { self.say("Drag from a ruler onto the image for a guide line") } }
+            GuidesMid => self.edit("Guide lines", |d| for (v, long) in d.guides.iter_mut().zip([d.w, d.h]) { let m = (long as f32 / 2.0).round(); if !v.contains(&m) { v.push(m) } }),
+            GuidesDel => self.edit("Remove guide lines", |d| d.guides = Default::default()),
+            Snap => self.prefs.snap = !self.prefs.snap,
             Panels => self.panels = !self.panels,
             LastFilter => if let Some(k) = self.last_filter.clone() { let n = k.name(); self.apply_now(k, n) },
             SwapColors => std::mem::swap(&mut self.fg, &mut self.bg),

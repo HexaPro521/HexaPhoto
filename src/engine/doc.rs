@@ -189,6 +189,9 @@ pub struct Document {
     pub active: u64,
     #[serde(default)]
     pub anim: super::anim::Anim,
+    /// Lines that help to place things: upright ones by x, lying ones by y.
+    #[serde(default)]
+    pub guides: [Vec<f32>; 2],
     #[serde(skip)]
     pub sel: Option<Arc<Mask>>,
     /// Something to tell the user after opening.
@@ -231,11 +234,11 @@ impl Document {
             px.map_rect(IRect::new(0, 0, w as i32, h as i32), |_, _, _| c);
         }
         let l = Layer::raster(if bg.is_some() { "Background" } else { "Layer 1" }, px);
-        Self { w, h, dpi: 72.0, active: l.id, layers: vec![l], anim: Default::default(), sel: None, note: None }
+        Self { w, h, dpi: 72.0, active: l.id, layers: vec![l], anim: Default::default(), guides: Default::default(), sel: None, note: None }
     }
     pub fn from_pixels(w: u32, h: u32, data: &[[u8; 4]], name: &str) -> Self {
         let l = Layer::raster(name, TileMap::from_vec(IRect::new(0, 0, w as i32, h as i32), data, [0; 4]));
-        Self { w, h, dpi: 72.0, active: l.id, layers: vec![l], anim: Default::default(), sel: None, note: None }
+        Self { w, h, dpi: 72.0, active: l.id, layers: vec![l], anim: Default::default(), guides: Default::default(), sel: None, note: None }
     }
     pub fn rect(&self) -> IRect {
         IRect::new(0, 0, self.w as i32, self.h as i32)

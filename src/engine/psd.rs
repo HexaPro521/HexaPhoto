@@ -127,7 +127,7 @@ pub fn read(b: &[u8]) -> R<Document> {
         layers.push(Layer::raster("Background", TileMap::from_vec(IRect::new(0, 0, w as i32, h as i32), &px, [0; 4])));
     }
     let active = layers.last().map_or(0, |l| l.id);
-    Ok(Document { w, h, dpi: if dpi.is_finite() && dpi > 0.0 { dpi } else { 72.0 }, layers, active, anim: Default::default(), sel: None, note: None })
+    Ok(Document { w, h, dpi: if dpi.is_finite() && dpi > 0.0 { dpi } else { 72.0 }, layers, active, anim: Default::default(), guides: Default::default(), sel: None, note: None })
 }
 struct Rec { rect: IRect, ch: Vec<(i16, usize)>, layer: Layer, mask: Option<(IRect, u8, bool)>, section: u32 }
 

@@ -27,6 +27,8 @@ The result is a single executable that needs nothing installed. Press F1 in the 
   healing, clone, brush, pencil, eraser, bucket, gradient, smudge, blur, sharpen, dodge, burn, sponge,
   pen, text, five shapes, hand, zoom
 - **Rulers and grid**: View > Show rulers (Ctrl+R) and Show grid (Ctrl+')
+- **Guide lines**: drag one out of a ruler, move it with the move tool, drag it back to remove it. What you move, select,
+  crop or draw as a shape stops at them and at the edges of the image; hold Ctrl to prevent that
 - **Mirror painting**: brushes can paint the mirror image too, left and right, top and bottom, or both
 - **Animation**: a frame timeline with playback, in-between frames, faint neighboring frames, and a time for each frame;
   opens animated GIF, PNG and WebP, and exports animated GIF and PNG
